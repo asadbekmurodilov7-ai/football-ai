@@ -78,7 +78,16 @@ export default function HostPage({
   const stop = () => getSocket().emit("host:stop", { code });
 
   const winner = state?.winner;
-  const humanCount = players.filter((p) => !p.isGK).length;
+  const humans = players.filter((p) => !p.isGK && !p.isBot).length;
+  const botsPerTeam = players.filter((p) => p.team === "A" && p.isBot).length;
+  const outA = players.filter((p) => p.team === "A" && !p.isGK).length;
+  const outB = players.filter((p) => p.team === "B" && !p.isGK).length;
+  const canStart = humans >= 1 && outA >= 1 && outB >= 1;
+
+  const changeBots = (delta: number) => {
+    const v = Math.max(0, Math.min(5, botsPerTeam + delta));
+    getSocket().emit("host:setBots", { code, perTeam: v });
+  };
 
   if (notFound) {
     return (
@@ -137,16 +146,43 @@ export default function HostPage({
                   onChange={(e) => setMinutes(Number(e.target.value))}
                   className="mb-3 w-full rounded-lg bg-black/40 px-3 py-2 outline-none ring-1 ring-white/10 focus:ring-emerald-400"
                 />
+                {/* AI botlar — 1 kishi ham o'ynay olishi uchun */}
+                <div className="mb-3 rounded-lg bg-black/20 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium">🤖 AI botlar</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => changeBots(-1)}
+                        disabled={botsPerTeam <= 0}
+                        className="h-7 w-7 rounded-lg bg-white/10 text-lg font-bold leading-none hover:bg-white/20 disabled:opacity-30"
+                      >
+                        −
+                      </button>
+                      <span className="w-6 text-center font-mono text-lg">{botsPerTeam}</span>
+                      <button
+                        onClick={() => changeBots(1)}
+                        disabled={botsPerTeam >= 5}
+                        className="h-7 w-7 rounded-lg bg-white/10 text-lg font-bold leading-none hover:bg-white/20 disabled:opacity-30"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-400">
+                    Har jamoaga qo'shiladi. Yolg'iz bo'lsangiz bot qo'shib o'ynayvering.
+                  </p>
+                </div>
+
                 <button
                   onClick={start}
-                  disabled={humanCount < 2}
+                  disabled={!canStart}
                   className="w-full rounded-xl bg-emerald-500 px-4 py-3 font-semibold text-black hover:bg-emerald-400 disabled:opacity-40"
                 >
                   {status === "finished" ? "Qayta boshlash" : "O'yinni boshlash"}
                 </button>
-                {humanCount < 2 && (
+                {!canStart && (
                   <p className="mt-2 text-center text-xs text-slate-500">
-                    Kamida 2 o'yinchi kerak
+                    Kamida 1 o'yinchi va har ikkala jamoada o'yinchi/bot kerak
                   </p>
                 )}
               </>

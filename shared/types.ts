@@ -18,6 +18,7 @@ export interface Player {
   targetY?: number;
   hasBall: boolean;
   isGK?: boolean; // darvozabon (avtomatik bot)
+  isBot?: boolean; // AI boshqaradigan maydon o'yinchisi
 }
 
 export interface Ball {
@@ -93,12 +94,23 @@ export interface ClientToServerEvents {
   ) => void;
   "host:start": (data: { code: string; durationSec: number }) => void;
   "host:stop": (data: { code: string }) => void;
+  // Har jamoaga nechta AI bot bo'lsin (0..5). Faqat lobby'da o'zgartiriladi.
+  "host:setBots": (data: { code: string; perTeam: number }) => void;
   "player:join": (
     data: { code: string; name: string },
     cb: (
       res:
         | { ok: true; playerId: string; team: Team; number: number }
         | { ok: false; message: string }
+    ) => void
+  ) => void;
+  // Socket uzilib qayta ulanganda o'yinchini eski identifikator bilan qaytarish
+  "player:rejoin": (
+    data: { code: string; playerId: string },
+    cb: (
+      res:
+        | { ok: true; playerId: string; team: Team; number: number }
+        | { ok: false }
     ) => void
   ) => void;
   "player:prompt": (data: { code: string; text: string }) => void;

@@ -123,16 +123,78 @@ export class Room {
     return player;
   }
 
-  removeBySocket(socketId: string): boolean {
-    const playerId = this.playerBySocket.get(socketId);
-    if (!playerId) return false;
-    this.playerBySocket.delete(socketId);
-    this.socketByPlayer.delete(playerId);
-    this.extras.delete(playerId);
+  // --- AI botlar (maydon o'yinchilari) ---
+  countBots(team: Team): number {
+    return this.players.filter((p) => p.team === team && p.isBot).length;
+  }
+
+  addBot(team: Team): Player {
+    const number = this.nextNumber(team);
+    const slot = this.players.filter((p) => p.team === team && !p.isGK).length;
+    const home = this.homeFor(team, slot);
+    const bot: Player = {
+      id: nanoid(8),
+      name: "AI bot",
+      team,
+      number,
+      x: home.x,
+      y: home.y,
+      vx: 0,
+      vy: 0,
+      hasBall: false,
+      isBot: true,
+    };
+    this.players.push(bot);
+    this.extras.set(bot.id, { order: { type: "stop" }, home });
+    return bot;
+  }
+
+  private removeLastBot(team: Team): boolean {
+    const bots = this.players.filter((p) => p.team === team && p.isBot);
+    if (bots.length === 0) return false;
+    this.removePlayer(bots[bots.length - 1].id);
+    return true;
+  }
+
+  // Har jamoada aynan `perTeam` ta bot bo'lishini ta'minlaydi (0..5).
+  setBotsPerTeam(perTeam: number) {
+    const n = Math.max(0, Math.min(5, Math.round(perTeam) || 0));
+    for (const team of ["A", "B"] as Team[]) {
+      while (this.countBots(team) < n) this.addBot(team);
+      while (this.countBots(team) > n) this.removeLastBot(team);
+    }
+  }
+
+  // O'yinchini butunlay o'chirish (lobby'da chiqib ketsa yoki bot olib tashlansa)
+  removePlayer(playerId: string): boolean {
     const idx = this.players.findIndex((p) => p.id === playerId);
-    if (idx >= 0) this.players.splice(idx, 1);
+    if (idx < 0) return false;
+    this.players.splice(idx, 1);
+    this.extras.delete(playerId);
+    const sock = this.socketByPlayer.get(playerId);
+    if (sock) this.playerBySocket.delete(sock);
+    this.socketByPlayer.delete(playerId);
     if (this.state.ball.ownerId === playerId) this.state.ball.ownerId = null;
     return true;
+  }
+
+  // Socket ulanishini o'yinchidan uzadi (o'yinchi obyekti saqlanadi — qayta ulanishi mumkin)
+  detachSocket(socketId: string): string | null {
+    const playerId = this.playerBySocket.get(socketId);
+    if (!playerId) return null;
+    this.playerBySocket.delete(socketId);
+    if (this.socketByPlayer.get(playerId) === socketId) {
+      this.socketByPlayer.delete(playerId);
+    }
+    return playerId;
+  }
+
+  // Qayta ulangan socketni mavjud o'yinchiga bog'laydi
+  attachSocket(playerId: string, socketId: string) {
+    const old = this.socketByPlayer.get(playerId);
+    if (old) this.playerBySocket.delete(old);
+    this.socketByPlayer.set(playerId, socketId);
+    this.playerBySocket.set(socketId, playerId);
   }
 
   getPlayer(id: string): Player | undefined {

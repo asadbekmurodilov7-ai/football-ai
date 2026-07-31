@@ -40,6 +40,36 @@ export default function PlayPage({
     if (saved) setName(saved);
   }, []);
 
+  // Socket uzilib qayta ulanganda (telefon uxlashi, tarmoq almashishi) o'yinchini
+  // avtomatik tiklaymiz — aks holda promptlar ishlamay qoladi.
+  useEffect(() => {
+    const socket = getSocket();
+    const tryRejoin = () => {
+      const raw = sessionStorage.getItem(`fb_me_${code}`);
+      if (!raw) return;
+      let saved: Me;
+      try {
+        saved = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      socket.emit("player:rejoin", { code, playerId: saved.playerId }, (res) => {
+        if (res.ok) {
+          joinedRef.current = true;
+          setMe({ playerId: res.playerId, team: res.team, number: res.number });
+        } else {
+          // O'yinchi endi mavjud emas (server qayta ishga tushgan yoki xona yopilgan)
+          sessionStorage.removeItem(`fb_me_${code}`);
+        }
+      });
+    };
+    if (socket.connected) tryRejoin();
+    socket.on("connect", tryRejoin);
+    return () => {
+      socket.off("connect", tryRejoin);
+    };
+  }, [code]);
+
   useEffect(() => {
     const socket = getSocket();
     const onState = (s: GameState) => {
@@ -85,7 +115,10 @@ export default function PlayPage({
       setJoining(false);
       if (res.ok) {
         joinedRef.current = true;
-        setMe({ playerId: res.playerId, team: res.team, number: res.number });
+        const m = { playerId: res.playerId, team: res.team, number: res.number };
+        setMe(m);
+        // Uzilib qayta ulanish uchun eslab qolamiz
+        sessionStorage.setItem(`fb_me_${code}`, JSON.stringify(m));
       } else {
         setError(res.message);
       }

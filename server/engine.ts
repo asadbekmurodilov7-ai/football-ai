@@ -133,6 +133,78 @@ function gkVelocity(room: Room, p: Player) {
   p.vy = clamp(targetY - p.y, -GK_SPEED, GK_SPEED);
 }
 
+// Bot goalgacha shu masofada zarba urishga urinadi
+const BOT_SHOOT_RANGE = 260;
+
+// Jamoadagi (darvozabonsiz) topga eng yaqin o'yinchi id'si — kim quvishini hal qilish uchun
+function nearestOutfieldToBallId(
+  players: Player[],
+  team: Team,
+  ball: { x: number; y: number }
+): string | null {
+  let best: string | null = null;
+  let bd = Infinity;
+  for (const p of players) {
+    if (p.team !== team || p.isGK) continue;
+    const d = Math.hypot(ball.x - p.x, ball.y - p.y);
+    if (d < bd) {
+      bd = d;
+      best = p.id;
+    }
+  }
+  return best;
+}
+
+// AI bot maydon o'yinchisi: topni quvadi, egallasa darvoza tomon suradi va yaqinlashsa zarba uradi.
+function botControl(room: Room, p: Player) {
+  const s = room.state;
+  const ball = s.ball;
+  const extra = room.getExtra(p.id);
+  const setVel = (ux: number, uy: number) => {
+    p.vx = ux * PLAYER_SPEED;
+    p.vy = uy * PLAYER_SPEED;
+  };
+  const toward = (tx: number, ty: number) => {
+    const u = unit(tx - p.x, ty - p.y);
+    setVel(u.x, u.y);
+  };
+  const g = attackGoal(p.team);
+  const home = extra ? extra.home : { x: p.x, y: p.y };
+
+  // Botning o'zi topga ega
+  if (ball.ownerId === p.id) {
+    const dg = Math.hypot(g.x - p.x, g.y - p.y);
+    if (dg < BOT_SHOOT_RANGE) {
+      if (extra) extra.order = { type: "shoot" }; // kick logikasi bajaradi
+      setVel(0, 0);
+    } else {
+      if (extra) extra.order = { type: "stop" };
+      toward(g.x, g.y); // darvoza tomon dribbling
+    }
+    return;
+  }
+
+  if (extra) extra.order = { type: "stop" };
+  const owner = ball.ownerId ? room.getPlayer(ball.ownerId) : null;
+  const teamOwns = !!owner && owner.team === p.team;
+
+  if (teamOwns) {
+    // Jamoadosh topda — hujumga o'tamiz, lekin o'z chizig'imizni saqlaymiz
+    toward(g.x, home.y);
+    return;
+  }
+
+  // Top raqibda yoki bo'sh — eng yaqin bot quvadi, qolganlar joyiga qaytadi
+  const chaser = nearestOutfieldToBallId(s.players, p.team, ball);
+  if (chaser === p.id) {
+    toward(ball.x, ball.y);
+  } else {
+    const dh = Math.hypot(home.x - p.x, home.y - p.y);
+    if (dh > 14) toward(home.x, home.y);
+    else setVel(0, 0);
+  }
+}
+
 // O'yinchilar bir-birining ustiga chiqmasligi (jamoalar aralashmasligi)
 function resolveCollisions(players: Player[]) {
   const minDist = PLAYER_RADIUS * 2;
@@ -179,9 +251,10 @@ export function step(room: Room, dtMs: number) {
 
   if (room.ballCooldown > 0) room.ballCooldown--;
 
-  // 1) Tezliklar (darvozabon — bot, qolganlar — buyruq bo'yicha)
+  // 1) Tezliklar (darvozabon — bot; AI bot — botControl; qolganlar — buyruq bo'yicha)
   for (const p of s.players) {
     if (p.isGK) gkVelocity(room, p);
+    else if (p.isBot) botControl(room, p);
     else applyOrder(room, p);
   }
 

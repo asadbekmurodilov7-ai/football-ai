@@ -30,7 +30,9 @@ export default function Lobby({ players }: { players: Player[] }) {
               {list.map((p) => (
                 <li
                   key={p.id}
-                  className="flex items-center gap-2 rounded-lg bg-black/20 px-3 py-1.5 text-sm"
+                  className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
+                    p.isBot ? "bg-black/10 text-slate-400" : "bg-black/20"
+                  }`}
                 >
                   <span
                     className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-white"
@@ -38,7 +40,7 @@ export default function Lobby({ players }: { players: Player[] }) {
                   >
                     {p.number}
                   </span>
-                  <span className="truncate">{p.name}</span>
+                  <span className="truncate">{p.isBot ? "🤖 AI bot" : p.name}</span>
                 </li>
               ))}
             </ul>

@@ -83,14 +83,31 @@ io.on("connection", (socket) => {
   socket.on("host:start", ({ code, durationSec }) => {
     const room = rooms.get(code);
     if (!room) return;
-    const humans = room.players.filter((p) => !p.isGK).length;
-    if (humans < 2) {
-      socket.emit("error", { message: "Kamida 2 o'yinchi kerak" });
+    const humans = room.players.filter((p) => !p.isGK && !p.isBot).length;
+    const outA = room.players.filter((p) => p.team === "A" && !p.isGK).length;
+    const outB = room.players.filter((p) => p.team === "B" && !p.isGK).length;
+    if (humans < 1) {
+      socket.emit("error", { message: "Kamida 1 o'yinchi kerak" });
+      return;
+    }
+    if (outA < 1 || outB < 1) {
+      socket.emit("error", {
+        message: "Har jamoada kamida 1 o'yinchi/bot bo'lishi kerak",
+      });
       return;
     }
     room.start(durationSec || DEFAULT_DURATION_SEC);
     emitLobby(room);
     console.log(`[room] ${code} boshlandi (${humans} o'yinchi)`);
+  });
+
+  // --- Ustoz: har jamoaga bot soni (faqat lobby'da) ---
+  socket.on("host:setBots", ({ code, perTeam }) => {
+    const room = rooms.get(code);
+    if (!room) return;
+    if (room.state.status !== "lobby") return;
+    room.setBotsPerTeam(perTeam);
+    emitLobby(room);
   });
 
   socket.on("host:stop", ({ code }) => {
@@ -119,6 +136,26 @@ io.on("connection", (socket) => {
     });
     emitLobby(room);
     console.log(`[room] ${code}: ${player.name} qo'shildi (${player.team}#${player.number})`);
+  });
+
+  // --- O'quvchi: uzilgandan keyin qayta ulanish ---
+  socket.on("player:rejoin", ({ code, playerId }, cb) => {
+    const room = rooms.get(code);
+    if (!room) return cb({ ok: false });
+    const player = room.getPlayer(playerId);
+    if (!player || player.isGK || player.isBot) return cb({ ok: false });
+    room.attachSocket(playerId, socket.id);
+    socket.join(channel(code));
+    socket.join(teamChannel(code, player.team));
+    socketToRoom.set(socket.id, code);
+    cb({
+      ok: true,
+      playerId,
+      team: player.team,
+      number: player.number,
+    });
+    emitLobby(room);
+    console.log(`[room] ${code}: ${player.name} qayta ulandi`);
   });
 
   // --- O'quvchi: prompt yuborish ---
@@ -186,10 +223,18 @@ io.on("connection", (socket) => {
     if (!code) return;
     const room = rooms.get(code);
     if (!room) return;
-    const removed = room.removeBySocket(socket.id);
     if (room.hostSocketId === socket.id) room.hostSocketId = null;
-    if (removed) emitLobby(room);
-    // Bo'sh xonani tozalash
+
+    const playerId = room.detachSocket(socket.id);
+    if (playerId) {
+      // O'yin ketayotgan bo'lsa o'yinchini SAQLAYMIZ — socket qayta ulanib
+      // davom etishi mumkin. Lobby/finished'da esa butunlay olib tashlaymiz.
+      if (room.state.status !== "playing") {
+        room.removePlayer(playerId);
+      }
+      emitLobby(room);
+    }
+    // Bo'sh xonani tozalash (hech kim ulanmagan)
     if (room.isEmpty()) {
       rooms.delete(code);
       console.log(`[room] ${code} bo'shadi va o'chirildi`);
