@@ -41,6 +41,19 @@ export class Room {
   ballCooldown = 0;
   lastKicker: string | null = null;
 
+  // Tepilgan top "havoda" — shu tick soni davomida maydon o'yinchisi uni ushlay olmaydi
+  kickImmune = 0;
+  // Tortib olish (tackle) cooldown'i — egalik almashgach qisqa vaqt tinchlik
+  tackleCooldown = 0;
+  // Topni oxirgi marta boy bergan o'yinchi va uni qaytarib ololmaydigan vaqt
+  lastLoser: string | null = null;
+  loserLock = 0;
+  // Top holatining qisqa tarixi (darvozabon reaksiya kechikishi uchun)
+  ballTrail: { x: number; y: number }[] = [];
+
+  // Navbatdagi kickoff'ni kim boshlaydi (haqiqiy futboldek: gol yegan jamoa boshlaydi)
+  kickoffTeam: Team = Math.random() < 0.5 ? "A" : "B";
+
   // Bot qiyinlik darajasi: 1=oson, 2=o'rta, 3=qiyin
   botLevel = 2;
   // Top egasi harakatsiz turgan tick soni (muzlashning oldini olish uchun)
@@ -269,6 +282,28 @@ export class Room {
     this.ballCooldown = 0;
     this.lastKicker = null;
     this.ownerStillTicks = 0;
+    this.kickImmune = 0;
+    this.tackleCooldown = 0;
+    this.lastLoser = null;
+    this.loserLock = 0;
+    this.ballTrail = [];
+
+    // Kickoff: ikkala jamoa markazda "talashib" yurmasin — to'p to'g'ridan-to'g'ri
+    // boshlovchi jamoaning markazga eng yaqin maydon o'yinchisiga beriladi (haqiqiy futboldek).
+    let starter: Player | null = null;
+    let bd = Infinity;
+    for (const p of this.players) {
+      if (p.team !== this.kickoffTeam || p.isGK) continue;
+      const d = Math.hypot(p.x - FIELD_W / 2, p.y - FIELD_H / 2);
+      if (d < bd) {
+        bd = d;
+        starter = p;
+      }
+    }
+    if (starter) {
+      this.state.ball.ownerId = starter.id;
+      starter.hasBall = true;
+    }
   }
 
   start(durationSec: number) {
@@ -276,6 +311,7 @@ export class Room {
     this.state.winner = null;
     this.state.timeLeftMs = Math.max(10, durationSec) * 1000;
     for (const p of this.players) p.goals = 0; // statistika noldan
+    this.kickoffTeam = Math.random() < 0.5 ? "A" : "B"; // o'yin boshida tasodifiy jamoa boshlaydi
     this.resetPositions();
     this.state.status = "playing";
     this.pushEvent("start", "🏁 O'yin boshlandi!");

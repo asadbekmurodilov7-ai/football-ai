@@ -18,6 +18,16 @@ import {
   BALL_FRICTION,
   GK_X_OFFSET,
   GK_SPEED,
+  GK_REACT_TICKS,
+  GK_DEADZONE,
+  GK_CATCH_RADIUS,
+  GK_FAST_BALL,
+  GK_SAVE_CHANCE,
+  SHOT_SPREAD,
+  KICK_IMMUNE_TICKS,
+  TACKLE_COOLDOWN_TICKS,
+  POSSESSION_GRACE_TICKS,
+  LOSER_LOCK_TICKS,
   SPRINT_MULT,
   STAMINA_MAX,
   STAMINA_DRAIN,
@@ -128,30 +138,92 @@ function gkLineX(team: Team): number {
   return team === "A" ? GK_X_OFFSET : FIELD_W - GK_X_OFFSET;
 }
 
-// Darvozabon boti: chizig'ida turib, top y-holatini kuzatadi
+// Zarba nishoni: darvozabondan bo'sh tomonga uriladi, lekin bu aniqlikka (accuracy 0..1)
+// bog'liq — aks holda darvozabon hech qachon to'sa olmaydi. Past aniqlik = markazroq/tasodifiyroq zarba.
+function shotTarget(
+  players: Player[],
+  p: Player,
+  accuracy: number
+): { x: number; y: number } {
+  const g = attackGoal(p.team);
+  const lo = GOAL_TOP + BALL_RADIUS + 8;
+  const hi = GOAL_BOTTOM - BALL_RADIUS - 8;
+  const mid = FIELD_H / 2;
+  const half = hi - mid; // markazdan darvoza ustunigacha bo'lgan masofa
+
+  const gk = players.find((q) => q.isGK && q.team !== p.team);
+  let dir: 1 | -1;
+  // Faqat "accuracy" ehtimoli bilan darvozabondan bo'sh tomonni to'g'ri o'qiydi
+  if (gk && Math.abs(gk.y - mid) > 4 && Math.random() < accuracy) {
+    dir = gk.y > mid ? -1 : 1;
+  } else {
+    dir = Math.random() < 0.5 ? 1 : -1;
+  }
+  const power = clamp(0.2 + accuracy * 0.55 + Math.random() * 0.2, 0.15, 0.95);
+
+  const dist = Math.hypot(g.x - p.x, g.y - p.y);
+  const err = (Math.random() * 2 - 1) * SHOT_SPREAD * (dist / FIELD_W) * (1.4 - accuracy);
+  return { x: g.x, y: clamp(mid + dir * half * power + err, lo, hi) };
+}
+
+// Top tepildi/qo'ldan chiqdi: egasiz qoladi va qisqa vaqt "havoda" uchadi.
+// Tezlik chaqiruvchi tomonidan oldindan berilgan bo'ladi.
+function releaseBall(room: Room, kickerId: string | null) {
+  room.state.ball.ownerId = null;
+  room.lastKicker = kickerId;
+  room.ballCooldown = BALL_COOLDOWN_TICKS;
+  room.kickImmune = KICK_IMMUNE_TICKS;
+  room.ownerStillTicks = 0;
+}
+
+// Tortib olish (tackle) — cooldown bilan: egalik almashgach qisqa vaqt
+// hech kim topni qaytarib tortolmaydi, aks holda top qo'ldan-qo'lga sakraydi.
+function tryTackle(room: Room, taker: Player, owner: Player): boolean {
+  if (room.tackleCooldown > 0) return false;
+  if (room.loserLock > 0 && taker.id === room.lastLoser) return false;
+  room.state.ball.ownerId = taker.id;
+  room.lastLoser = owner.id;
+  room.loserLock = LOSER_LOCK_TICKS;
+  room.tackleCooldown = TACKLE_COOLDOWN_TICKS;
+  room.lastKicker = null;
+  room.ballCooldown = 0;
+  room.ownerStillTicks = 0;
+  return true;
+}
+
+// Darvozabon boti: chizig'ida turib topni kuzatadi, lekin mukammal emas —
+// reaksiyasi kechikadi, sekinroq harakatlanadi va top uzoqda bo'lsa markazga qaytadi.
 function gkVelocity(room: Room, p: Player) {
   const ball = room.state.ball;
   const lineX = gkLineX(p.team);
-  const targetY = clamp(
-    ball.y,
-    GOAL_TOP + PLAYER_RADIUS,
-    GOAL_BOTTOM - PLAYER_RADIUS
-  );
+  // Reaksiya kechikishi: topning ~GK_REACT_TICKS tick oldingi holati
+  const seen = room.ballTrail[0] ?? { x: ball.x, y: ball.y };
+  // Top o'z yarmida bo'lmasa — oldindan pozitsiya olmaydi, markazga qaytadi
+  const ownHalf = p.team === "A" ? seen.x < FIELD_W / 2 : seen.x > FIELD_W / 2;
+  const targetY = ownHalf
+    ? clamp(seen.y, GOAL_TOP + PLAYER_RADIUS, GOAL_BOTTOM - PLAYER_RADIUS)
+    : FIELD_H / 2;
+
+  const dy = targetY - p.y;
   p.vx = clamp(lineX - p.x, -GK_SPEED, GK_SPEED);
-  p.vy = clamp(targetY - p.y, -GK_SPEED, GK_SPEED);
+  p.vy = Math.abs(dy) < GK_DEADZONE ? 0 : clamp(dy, -GK_SPEED, GK_SPEED);
 }
 
 // Bot qiyinlik darajasi parametrlari (1=oson, 2=o'rta, 3=qiyin)
+// accuracy: zarba aniqligi (0..1) — past daraja ko'proq darvozabonga to'g'ridan tepadi
 function botParams(level: number) {
   switch (level) {
     case 1:
-      return { speed: 0.82, tackle: 0.03, shootRange: 210, pass: 0 };
+      return { speed: 0.82, tackle: 0.02, shootRange: 210, pass: 0, accuracy: 0.35 };
     case 3:
-      return { speed: 1.15, tackle: 0.1, shootRange: 300, pass: 0.04 };
+      return { speed: 1.15, tackle: 0.07, shootRange: 300, pass: 0.04, accuracy: 0.8 };
     default:
-      return { speed: 1.0, tackle: 0.06, shootRange: 260, pass: 0.02 };
+      return { speed: 1.0, tackle: 0.04, shootRange: 260, pass: 0.02, accuracy: 0.55 };
   }
 }
+
+// Inson o'yinchisi zarbasining aniqligi (bot darajalari orasida, o'rtacha)
+const HUMAN_SHOT_ACCURACY = 0.6;
 
 // Pas uchun eng yaxshi jamoadosh: oldinda (hujum tomon) turgan eng yaqini,
 // bo'lmasa umuman eng yaqin jamoadosh.
@@ -175,6 +247,22 @@ function bestForwardTeammate(players: Player[], p: Player): Player | null {
     }
   }
   return best || any;
+}
+
+// Top egasining oldida (hujum yo'nalishida) yo'lini to'sib turgan eng yaqin raqib
+function nearestPresser(players: Player[], p: Player): Player | null {
+  const ahead = (q: Player) => (p.team === "A" ? q.x > p.x - 6 : q.x < p.x + 6);
+  let best: Player | null = null;
+  let bd = 52; // shu masofadan yaqin bo'lsa "bosim" hisoblanadi
+  for (const q of players) {
+    if (q.team === p.team || q.isGK || !ahead(q)) continue;
+    const d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d < bd) {
+      bd = d;
+      best = q;
+    }
+  }
+  return best;
 }
 
 // Jamoadagi (darvozabonsiz) topga eng yaqin o'yinchi id'si — kim quvishini hal qilish uchun
@@ -221,8 +309,11 @@ function botControl(room: Room, p: Player) {
       setVel(0, 0);
       return;
     }
-    // Ba'zan oldindagi jamoadoshga pas beradi (daraja bo'yicha)
-    if (cfg.pass > 0 && Math.random() < cfg.pass) {
+    // Oldinda raqib bormi? (hujum yo'nalishida, yaqin masofada)
+    const presser = nearestPresser(s.players, p);
+    // Bosim ostida ko'proq pas beradi, aks holda daraja bo'yicha ba'zan
+    const passChance = presser ? 0.35 : cfg.pass;
+    if (passChance > 0 && Math.random() < passChance) {
       const mate = bestForwardTeammate(s.players, p);
       if (mate) {
         if (extra) extra.order = { type: "pass", targetNumber: mate.number };
@@ -231,6 +322,12 @@ function botControl(room: Room, p: Player) {
       }
     }
     if (extra) extra.order = { type: "stop" };
+    if (presser) {
+      // Raqibga to'g'ri kirmaydi — undan uzoq yon tomonga burilib o'tadi
+      const away = presser.y > p.y ? -1 : 1;
+      toward(g.x, clamp(p.y + away * 120, PLAYER_RADIUS, FIELD_H - PLAYER_RADIUS));
+      return;
+    }
     toward(g.x, g.y); // darvoza tomon dribbling
     return;
   }
@@ -250,10 +347,10 @@ function botControl(room: Room, p: Player) {
   if (chaser === p.id) {
     toward(ball.x, ball.y);
     // Raqib topni ushlab tursa va yaqin bo'lsa — ehtimol bilan tortib oladi (challenge)
-    if (owner && owner.team !== p.team) {
+    if (owner && owner.team !== p.team && !owner.isGK) {
       const d = Math.hypot(owner.x - p.x, owner.y - p.y);
       if (d < TACKLE_RADIUS && Math.random() < cfg.tackle) {
-        ball.ownerId = p.id;
+        tryTackle(room, p, owner);
       }
     }
   } else {
@@ -308,6 +405,16 @@ export function step(room: Room, dtMs: number) {
   }
 
   if (room.ballCooldown > 0) room.ballCooldown--;
+  if (room.kickImmune > 0) room.kickImmune--;
+  if (room.tackleCooldown > 0) room.tackleCooldown--;
+  if (room.loserLock > 0) {
+    room.loserLock--;
+    if (room.loserLock === 0) room.lastLoser = null;
+  }
+
+  // Top holati tarixi — darvozabon shu kechikkan holatga qarab harakat qiladi
+  room.ballTrail.push({ x: s.ball.x, y: s.ball.y });
+  while (room.ballTrail.length > GK_REACT_TICKS + 1) room.ballTrail.shift();
 
   // 1) Tezliklar (darvozabon — bot; AI bot — botControl; qolganlar — klaviatura yoki buyruq)
   for (const p of s.players) {
@@ -360,30 +467,49 @@ export function step(room: Room, dtMs: number) {
 
   // 3) Egalik olish (top bo'sh bo'lsa, eng yaqin o'yinchi oladi)
   if (ball.ownerId === null) {
+    const ballSpeed = Math.hypot(ball.vx, ball.vy);
     let best: Player | null = null;
-    let bestD = CONTROL_RADIUS;
+    let bestD = Infinity;
     for (const p of s.players) {
       if (room.ballCooldown > 0 && p.id === room.lastKicker) continue;
+      // Top hali "havoda" — faqat darvozabon to'sa oladi
+      if (room.kickImmune > 0 && !p.isGK) continue;
+      // Topni endigina boy bergan o'yinchi uni darhol qaytarib ololmaydi
+      if (room.loserLock > 0 && p.id === room.lastLoser) continue;
+      // Darvozabon kichikroq radius bilan ushlaydi, kuchli zarbani esa ehtimol bilan
+      const radius = p.isGK ? GK_CATCH_RADIUS : CONTROL_RADIUS;
       const d = Math.hypot(ball.x - p.x, ball.y - p.y);
-      if (d <= bestD) {
-        best = p;
-        bestD = d;
+      if (d > radius || d >= bestD) continue;
+      if (p.isGK && ballSpeed > GK_FAST_BALL && Math.random() > GK_SAVE_CHANCE) {
+        continue; // zarba darvozabon yonidan o'tib ketdi
+      }
+      best = p;
+      bestD = d;
+    }
+    if (best) {
+      ball.ownerId = best.id;
+      // Endigina topni olgan o'yinchi qisqa vaqt himoyalanadi
+      if (!best.isGK) {
+        room.tackleCooldown = Math.max(room.tackleCooldown, POSSESSION_GRACE_TICKS);
       }
     }
-    if (best) ball.ownerId = best.id;
   }
 
-  // 3b) Darvozabon topni ushlasa — darhol raqib tomonga uzoqqa tepadi (clearance)
+  // 3b) Darvozabon topni ushlasa — jamoadoshiga uzatib o'yinni davom ettiradi
   if (ball.ownerId !== null) {
     const owner = room.getPlayer(ball.ownerId);
     if (owner && owner.isGK) {
-      const g = attackGoal(owner.team);
-      const u = unit(g.x - ball.x, g.y - ball.y);
-      ball.vx = u.x * SHOOT_SPEED * 0.9;
-      ball.vy = u.y * SHOOT_SPEED * 0.9;
-      ball.ownerId = null;
-      room.lastKicker = owner.id;
-      room.ballCooldown = BALL_COOLDOWN_TICKS;
+      const mate = bestForwardTeammate(s.players, owner);
+      const target = mate
+        ? { x: mate.x, y: mate.y }
+        : {
+            x: FIELD_W / 2,
+            y: clamp(FIELD_H / 2 + (Math.random() * 2 - 1) * 180, 40, FIELD_H - 40),
+          };
+      const u = unit(target.x - ball.x, target.y - ball.y);
+      ball.vx = u.x * PASS_SPEED * 1.1;
+      ball.vy = u.y * PASS_SPEED * 1.1;
+      releaseBall(room, owner.id);
     }
   }
 
@@ -394,8 +520,10 @@ export function step(room: Room, dtMs: number) {
     const order = extra.order;
     if ((order.type === "pass" || order.type === "shoot") && ball.ownerId === p.id) {
       if (order.type === "shoot") {
-        const g = attackGoal(p.team);
-        const u = unit(g.x - ball.x, g.y - ball.y);
+        // Darvoza markaziga emas — darvozabondan bo'sh tomonga uriladi (aniqlikka bog'liq)
+        const accuracy = p.isBot ? botParams(room.botLevel).accuracy : HUMAN_SHOT_ACCURACY;
+        const t = shotTarget(s.players, p, accuracy);
+        const u = unit(t.x - ball.x, t.y - ball.y);
         ball.vx = u.x * SHOOT_SPEED;
         ball.vy = u.y * SHOOT_SPEED;
       } else {
@@ -408,9 +536,7 @@ export function step(room: Room, dtMs: number) {
         ball.vx = u.x * PASS_SPEED;
         ball.vy = u.y * PASS_SPEED;
       }
-      ball.ownerId = null;
-      room.lastKicker = p.id;
-      room.ballCooldown = BALL_COOLDOWN_TICKS;
+      releaseBall(room, p.id);
       extra.order = { type: "stop" };
     }
   }
@@ -478,10 +604,7 @@ export function step(room: Room, dtMs: number) {
       const ang = Math.random() * Math.PI * 2;
       ball.vx = Math.cos(ang) * 4.5;
       ball.vy = Math.sin(ang) * 4.5;
-      room.lastKicker = ball.ownerId; // egasi darhol qayta olmasin
-      room.ballCooldown = BALL_COOLDOWN_TICKS;
-      ball.ownerId = null;
-      room.ownerStillTicks = 0;
+      releaseBall(room, ball.ownerId); // egasi darhol qayta olmasin
     }
   } else {
     room.ownerStillTicks = 0;
@@ -502,6 +625,8 @@ function onGoal(room: Room, scorer: Team) {
     text = `⚽ ${who} gol urdi! (${TEAM_NAMES[scorer]})`;
   }
   room.pushEvent("goal", text, scorer);
+  // Haqiqiy futboldek: gol yegan jamoa keyingi kickoffni boshlaydi
+  room.kickoffTeam = scorer === "A" ? "B" : "A";
   room.resetPositions();
 }
 
@@ -532,15 +657,16 @@ export function spaceAction(room: Room, playerId: string) {
 
   const owner = ball.ownerId ? room.getPlayer(ball.ownerId) : null;
   if (owner && owner.team !== p.team) {
-    // Raqibda top — yaqin bo'lsak tortib olamiz
+    // Raqibda top — yaqin bo'lsak tortib olamiz (cooldown bo'lmasa)
     if (Math.hypot(owner.x - p.x, owner.y - p.y) < TACKLE_RADIUS) {
-      ball.ownerId = p.id;
-      room.lastKicker = null;
-      room.ballCooldown = 0;
+      tryTackle(room, p, owner);
     }
   } else if (!owner) {
     // Top bo'sh — yaqin bo'lsak olamiz
-    if (Math.hypot(ball.x - p.x, ball.y - p.y) < TACKLE_RADIUS) {
+    if (
+      Math.hypot(ball.x - p.x, ball.y - p.y) < TACKLE_RADIUS &&
+      !(room.loserLock > 0 && p.id === room.lastLoser)
+    ) {
       ball.ownerId = p.id;
     }
   }
