@@ -23,14 +23,14 @@ Tartib muhim: **avval serverni Render'ga**, keyin uning manzilini Vercel'ga beri
 
 ## 2-qadam — Frontendni Vercel'ga qo'yish
 
-1. https://vercel.com ga GitHub bilan kiring → **Add New… → Project** → shu repo.
-2. **Environment Variables** ga qo'shing:
-   | Nomi | Qiymati |
-   |------|---------|
-   | `NEXT_PUBLIC_SERVER_URL` | `https://football-ai-server.onrender.com` (1-qadamdagi manzil) |
-3. **Deploy** ni bosing.
+Server manzili (`https://football-ai-server-yd7j.onrender.com`) kodda **default** qilib
+yozilgan, shuning uchun env var **shart emas** — bir bosishda deploy:
 
-> `NEXT_PUBLIC_SERVER_URL` build vaqtida kodga yoziladi — o'zgartirsangiz **qayta deploy** qiling.
+1. https://vercel.com ga GitHub bilan kiring → **Add New… → Project** → shu repo.
+2. **Deploy** ni bosing.
+
+> Server manzili o'zgarsa: `lib/socket.ts` dagi `DEFAULT_SERVER_URL` ni yangilang,
+> yoki Vercel'da `NEXT_PUBLIC_SERVER_URL` env var qo'shing (u ustunlik qiladi) va qayta deploy qiling.
 
 ---
 
