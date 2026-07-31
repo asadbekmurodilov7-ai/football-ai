@@ -114,4 +114,8 @@ export interface ClientToServerEvents {
     ) => void
   ) => void;
   "player:prompt": (data: { code: string; text: string }) => void;
+  // Klaviatura boshqaruvi: harakat vektori (dx,dy ∈ -1..1)
+  "player:input": (data: { code: string; dx: number; dy: number }) => void;
+  // SPACE tugmasi: topga ega bo'lsa zarba, raqibda bo'lsa tortib olish, bo'sh bo'lsa olish
+  "player:space": (data: { code: string }) => void;
 }

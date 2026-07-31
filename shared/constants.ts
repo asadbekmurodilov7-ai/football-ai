@@ -22,6 +22,8 @@ export const GK_SPEED = 3.8; // topni to'sish uchun biroz tezroq
 
 // Egalik (top qo'lga o'tishi) radiusi
 export const CONTROL_RADIUS = 26;
+// Tackle (SPACE bilan raqibdan topni tortib olish) radiusi
+export const TACKLE_RADIUS = 34;
 // Egalikdagi top o'yinchidan shu masofada oldinda turadi
 export const DRIBBLE_OFFSET = 22;
 

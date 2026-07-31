@@ -14,7 +14,7 @@ import type {
 } from "../shared/types";
 import { TICK_MS, DEFAULT_DURATION_SEC } from "../shared/constants";
 import { Room } from "./room";
-import { step } from "./engine";
+import { step, spaceAction } from "./engine";
 import { parsePrompt } from "./gemini";
 
 // Render/hosting PORT ni beradi; lokalda SERVER_PORT yoki 3001.
@@ -217,6 +217,24 @@ io.on("connection", (socket) => {
     }
   });
 
+  // --- O'quvchi: klaviatura harakati ---
+  socket.on("player:input", ({ code, dx, dy }) => {
+    const room = rooms.get(code);
+    if (!room) return;
+    const playerId = room.playerBySocket.get(socket.id);
+    if (!playerId) return;
+    room.setInput(playerId, dx, dy);
+  });
+
+  // --- O'quvchi: SPACE (zarba / tortib olish / olish) ---
+  socket.on("player:space", ({ code }) => {
+    const room = rooms.get(code);
+    if (!room) return;
+    const playerId = room.playerBySocket.get(socket.id);
+    if (!playerId) return;
+    spaceAction(room, playerId);
+  });
+
   socket.on("disconnect", () => {
     const code = socketToRoom.get(socket.id);
     socketToRoom.delete(socket.id);
@@ -231,6 +249,10 @@ io.on("connection", (socket) => {
       // davom etishi mumkin. Lobby/finished'da esa butunlay olib tashlaymiz.
       if (room.state.status !== "playing") {
         room.removePlayer(playerId);
+      } else {
+        // Uzilgan o'yinchi cheksiz yugurib ketmasligi uchun harakatni to'xtatamiz
+        room.setInput(playerId, 0, 0);
+        room.setOrder(playerId, { type: "stop" });
       }
       emitLobby(room);
     }

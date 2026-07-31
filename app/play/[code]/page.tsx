@@ -102,6 +102,58 @@ export default function PlayPage({
     };
   }, []);
 
+  // Klaviatura boshqaruvi: strelka/WASD — harakat, SPACE — top olish/zarba.
+  // Matn maydoniga yozayotganda ishlamaydi (prompt yozishga xalaqit bermaydi).
+  useEffect(() => {
+    if (!me) return;
+    const MOVE = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyW", "KeyA", "KeyS", "KeyD"];
+    const keys = new Set<string>();
+    let last = { dx: 0, dy: 0 };
+    const sendInput = () => {
+      let dx = 0;
+      let dy = 0;
+      if (keys.has("ArrowLeft") || keys.has("KeyA")) dx -= 1;
+      if (keys.has("ArrowRight") || keys.has("KeyD")) dx += 1;
+      if (keys.has("ArrowUp") || keys.has("KeyW")) dy -= 1;
+      if (keys.has("ArrowDown") || keys.has("KeyS")) dy += 1;
+      if (dx !== last.dx || dy !== last.dy) {
+        last = { dx, dy };
+        getSocket().emit("player:input", { code, dx, dy });
+      }
+    };
+    const typing = () =>
+      document.activeElement?.tagName === "INPUT" ||
+      document.activeElement?.tagName === "TEXTAREA";
+    const onDown = (e: KeyboardEvent) => {
+      if (typing()) return; // matn yozayotganda tegmaymiz
+      if (e.code === "Space") {
+        e.preventDefault();
+        getSocket().emit("player:space", { code });
+        return;
+      }
+      if (MOVE.includes(e.code)) {
+        e.preventDefault();
+        if (!keys.has(e.code)) {
+          keys.add(e.code);
+          sendInput();
+        }
+      }
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (keys.has(e.code)) {
+        keys.delete(e.code);
+        sendInput();
+      }
+    };
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      getSocket().emit("player:input", { code, dx: 0, dy: 0 });
+    };
+  }, [me, code]);
+
   const join = (e?: React.FormEvent) => {
     e?.preventDefault();
     const n = name.trim();
@@ -190,6 +242,14 @@ export default function PlayPage({
       </div>
 
       <Field state={state} highlightPlayerId={me.playerId} />
+
+      {isPlaying && (
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-lg bg-black/20 px-3 py-1.5 text-center text-xs text-slate-400">
+          <span>⌨️ <b className="text-slate-200">Strelka / WASD</b> — yurish</span>
+          <span>␣ <b className="text-slate-200">SPACE</b> — topni ol / zarba</span>
+          <span className="text-slate-500">(pastdagi oynaga yozsangiz — buyruq/AI)</span>
+        </div>
+      )}
 
       <TeamFeed
         entries={feed}

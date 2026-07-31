@@ -11,6 +11,7 @@ import {
   PLAYER_SPEED,
   BALL_RADIUS,
   CONTROL_RADIUS,
+  TACKLE_RADIUS,
   DRIBBLE_OFFSET,
   PASS_SPEED,
   SHOOT_SPEED,
@@ -198,6 +199,13 @@ function botControl(room: Room, p: Player) {
   const chaser = nearestOutfieldToBallId(s.players, p.team, ball);
   if (chaser === p.id) {
     toward(ball.x, ball.y);
+    // Raqib topni ushlab tursa va yaqin bo'lsa — ehtimol bilan tortib oladi (challenge)
+    if (owner && owner.team !== p.team) {
+      const d = Math.hypot(owner.x - p.x, owner.y - p.y);
+      if (d < TACKLE_RADIUS && Math.random() < 0.06) {
+        ball.ownerId = p.id;
+      }
+    }
   } else {
     const dh = Math.hypot(home.x - p.x, home.y - p.y);
     if (dh > 14) toward(home.x, home.y);
@@ -251,11 +259,24 @@ export function step(room: Room, dtMs: number) {
 
   if (room.ballCooldown > 0) room.ballCooldown--;
 
-  // 1) Tezliklar (darvozabon — bot; AI bot — botControl; qolganlar — buyruq bo'yicha)
+  // 1) Tezliklar (darvozabon — bot; AI bot — botControl; qolganlar — klaviatura yoki buyruq)
   for (const p of s.players) {
-    if (p.isGK) gkVelocity(room, p);
-    else if (p.isBot) botControl(room, p);
-    else applyOrder(room, p);
+    if (p.isGK) {
+      gkVelocity(room, p);
+    } else if (p.isBot) {
+      botControl(room, p);
+    } else {
+      // Klaviatura harakati bo'lsa (dx/dy != 0) u ustunlik qiladi; aks holda prompt buyrug'i
+      const extra = room.getExtra(p.id);
+      const inp = extra?.input;
+      if (inp && (inp.dx !== 0 || inp.dy !== 0)) {
+        const u = unit(inp.dx, inp.dy);
+        p.vx = u.x * PLAYER_SPEED;
+        p.vy = u.y * PLAYER_SPEED;
+      } else {
+        applyOrder(room, p);
+      }
+    }
   }
 
   // 2) O'yinchilarni harakatlantirish + maydon ichida ushlab turish
@@ -395,4 +416,34 @@ export function step(room: Room, dtMs: number) {
 function onGoal(room: Room, scorer: Team) {
   room.state.score[scorer]++;
   room.resetPositions();
+}
+
+// SPACE tugmasi: kontekstga qarab zarba / tortib olish / topni olish
+export function spaceAction(room: Room, playerId: string) {
+  const s = room.state;
+  if (s.status !== "playing") return;
+  const p = room.getPlayer(playerId);
+  if (!p) return;
+  const ball = s.ball;
+
+  // Topga egamiz — zarba uramiz (engine kick logikasi keyingi tikda bajaradi)
+  if (ball.ownerId === p.id) {
+    room.setOrder(playerId, { type: "shoot" });
+    return;
+  }
+
+  const owner = ball.ownerId ? room.getPlayer(ball.ownerId) : null;
+  if (owner && owner.team !== p.team) {
+    // Raqibda top — yaqin bo'lsak tortib olamiz
+    if (Math.hypot(owner.x - p.x, owner.y - p.y) < TACKLE_RADIUS) {
+      ball.ownerId = p.id;
+      room.lastKicker = null;
+      room.ballCooldown = 0;
+    }
+  } else if (!owner) {
+    // Top bo'sh — yaqin bo'lsak olamiz
+    if (Math.hypot(ball.x - p.x, ball.y - p.y) < TACKLE_RADIUS) {
+      ball.ownerId = p.id;
+    }
+  }
 }

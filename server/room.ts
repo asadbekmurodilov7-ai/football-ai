@@ -15,6 +15,7 @@ import {
 interface PlayerExtra {
   order: ClientAction; // joriy buyruq (harakat yoki bajarilishi kutilayotgan kick)
   home: { x: number; y: number }; // kickoff/gol reset joyi
+  input?: { dx: number; dy: number }; // klaviatura harakat vektori (bo'lsa order'dan ustun)
 }
 
 export class Room {
@@ -210,6 +211,11 @@ export class Room {
     if (extra) extra.order = action;
   }
 
+  setInput(playerId: string, dx: number, dy: number) {
+    const extra = this.extras.get(playerId);
+    if (extra) extra.input = { dx: Math.sign(dx), dy: Math.sign(dy) };
+  }
+
   resetPositions() {
     for (const p of this.players) {
       const extra = this.extras.get(p.id);
@@ -220,6 +226,7 @@ export class Room {
       p.vy = 0;
       p.hasBall = false;
       extra.order = { type: "stop" };
+      extra.input = { dx: 0, dy: 0 };
     }
     this.state.ball = {
       x: FIELD_W / 2,
