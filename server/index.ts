@@ -226,15 +226,24 @@ function describe(
 }
 
 // --- Tick loop ---
+// Fizika 30 FPS (TICK_MS) da hisoblanadi, ammo holatni tarmoqqa ~20 FPS da
+// yuboramiz: client pozitsiyalarni interpolatsiya qiladi, shu sabab silliq
+// ko'rinadi, lekin CPU/trafik sezilarli kamayadi (ko'p o'yinchi uchun zaxira).
+const BROADCAST_MS = 50; // ~20 FPS tarmoq
 let last = Date.now();
+let lastBroadcast = 0;
 setInterval(() => {
   const now = Date.now();
   const dt = now - last;
   last = now;
+
+  const broadcast = now - lastBroadcast >= BROADCAST_MS;
+  if (broadcast) lastBroadcast = now;
+
   for (const room of rooms.values()) {
     if (room.state.status === "playing") step(room, dt);
     // Bo'sh bo'lmasa holatni yuboramiz (lobby'da ham maydonni ko'rsatish uchun)
-    if (room.state.players.length > 0 || room.hostSocketId) {
+    if (broadcast && (room.state.players.length > 0 || room.hostSocketId)) {
       io.to(channel(room.code)).emit("state", room.state);
     }
   }
