@@ -18,7 +18,12 @@ export const BALL_RADIUS = 10;
 
 // Darvozabon (avtomatik bot)
 export const GK_X_OFFSET = 46; // darvoza chizig'idan oldinda turadi
-export const GK_SPEED = 3.8; // topni to'sish uchun biroz tezroq
+export const GK_SPEED = 2.9; // maydon o'yinchisidan sekinroq — gol urish imkoni bo'lsin
+export const GK_REACT_TICKS = 5; // reaksiya kechikishi (~0.17s): topning oldingi holatiga qaraydi
+export const GK_DEADZONE = 6; // shu farqdan kichik bo'lsa qimirlamaydi (mukammal kuzatmaydi)
+export const GK_CATCH_RADIUS = 24; // topni ushlash radiusi
+export const GK_FAST_BALL = 9; // shundan tez top — "kuchli zarba"
+export const GK_SAVE_CHANCE = 0.7; // kuchli zarbani ushlab qolish ehtimoli
 
 // Egalik (top qo'lga o'tishi) radiusi
 export const CONTROL_RADIUS = 26;
@@ -26,6 +31,19 @@ export const CONTROL_RADIUS = 26;
 export const TACKLE_RADIUS = 34;
 // Egalikdagi top o'yinchidan shu masofada oldinda turadi
 export const DRIBBLE_OFFSET = 22;
+
+// Zarba darvoza burchagiga uriladi; masofaga qarab shuncha xato qo'shiladi
+export const SHOT_SPREAD = 26;
+
+// Egalik almashgach shu vaqt davomida yangi tortib olish bo'lmaydi (ping-pongni to'xtatadi)
+export const TACKLE_COOLDOWN_TICKS = 26; // ~0.85s
+// Bo'sh topni olgan o'yinchi ham shuncha vaqt himoyalanadi (darhol tortib olinmaydi)
+export const POSSESSION_GRACE_TICKS = 12; // ~0.4s
+// Tepilgan top shu vaqt davomida "havoda" — maydon o'yinchilari uni ushlay olmaydi
+// (faqat darvozabon to'sa oladi). Bo'lmasa pas/zarba qarshidagi raqibga yopishib qoladi.
+export const KICK_IMMUNE_TICKS = 8; // ~0.27s
+// Topni yo'qotgan o'yinchi shu vaqt ichida uni qaytarib ololmaydi
+export const LOSER_LOCK_TICKS = 20; // ~0.7s
 
 // Top fizikasi
 export const PASS_SPEED = 11;
