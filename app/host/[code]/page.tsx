@@ -1,0 +1,176 @@
+"use client";
+
+import { use, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { getSocket } from "@/lib/socket";
+import { unlockAudio, playGoal, playWhistle } from "@/lib/sound";
+import Field from "@/components/Field";
+import Scoreboard from "@/components/Scoreboard";
+import Lobby from "@/components/Lobby";
+import TeamFeed from "@/components/TeamFeed";
+import type { GameState, Player, FeedEntry } from "@shared/types";
+import { TEAM_NAMES, DEFAULT_DURATION_SEC } from "@shared/constants";
+
+export default function HostPage({
+  params,
+}: {
+  params: Promise<{ code: string }>;
+}) {
+  const { code } = use(params);
+  const [state, setState] = useState<GameState | null>(null);
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [status, setStatus] = useState<string>("lobby");
+  const [notFound, setNotFound] = useState(false);
+  const [minutes, setMinutes] = useState(DEFAULT_DURATION_SEC / 60);
+  const [feed, setFeed] = useState<FeedEntry[]>([]);
+  const prevScore = useRef(0);
+  const prevStatus = useRef<string>("lobby");
+
+  useEffect(() => {
+    const socket = getSocket();
+    const watch = () =>
+      socket.emit("host:watch", { code }, (res) => {
+        if (!res.ok) setNotFound(true);
+      });
+    watch();
+    socket.on("connect", watch);
+
+    const onState = (s: GameState) => {
+      setState(s);
+      setPlayers(s.players);
+      setStatus(s.status);
+      const total = s.score.A + s.score.B;
+      if (total > prevScore.current && prevStatus.current === "playing") {
+        playGoal();
+      }
+      prevScore.current = total;
+      if (prevStatus.current !== "playing" && s.status === "playing") {
+        playWhistle();
+      } else if (prevStatus.current === "playing" && s.status === "finished") {
+        playWhistle();
+      }
+      prevStatus.current = s.status;
+    };
+    const onLobby = (d: { players: Player[]; status: string }) => {
+      setPlayers(d.players);
+      setStatus(d.status);
+    };
+    const onFeed = (entry: FeedEntry) =>
+      setFeed((prev) => [entry, ...prev].slice(0, 20));
+    socket.on("state", onState);
+    socket.on("lobby", onLobby);
+    socket.on("team:feed", onFeed);
+    return () => {
+      socket.off("state", onState);
+      socket.off("lobby", onLobby);
+      socket.off("team:feed", onFeed);
+      socket.off("connect", watch);
+    };
+  }, [code]);
+
+  const start = () => {
+    unlockAudio();
+    getSocket().emit("host:start", {
+      code,
+      durationSec: Math.round(minutes * 60),
+    });
+  };
+  const stop = () => getSocket().emit("host:stop", { code });
+
+  const winner = state?.winner;
+  const humanCount = players.filter((p) => !p.isGK).length;
+
+  if (notFound) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
+        <p className="text-lg">Bunday kodli o'yin topilmadi.</p>
+        <Link href="/" className="text-emerald-400 underline">
+          Bosh sahifaga qaytish
+        </Link>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto max-w-6xl p-4 sm:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+        <Link href="/" className="text-xl font-black">
+          Football<span className="text-emerald-400">.ai</span>
+        </Link>
+        <div className="flex items-center gap-3 rounded-xl bg-[#111a2e] px-4 py-2">
+          <span className="text-sm text-slate-400">O'yin kodi:</span>
+          <span className="font-mono text-2xl font-bold tracking-[0.3em] text-emerald-400">
+            {code}
+          </span>
+        </div>
+      </div>
+
+      <div className="mb-4 flex justify-center">
+        <Scoreboard state={state} big />
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+        <div>
+          <Field state={state} />
+          {winner !== undefined && status === "finished" && (
+            <div className="mt-4 rounded-xl bg-emerald-500/15 p-4 text-center text-lg font-semibold text-emerald-300">
+              {winner
+                ? `🏆 G'olib: ${TEAM_NAMES[winner]}!`
+                : "🤝 Durrang!"}
+            </div>
+          )}
+        </div>
+
+        <aside className="space-y-4">
+          {/* Boshqaruv */}
+          <div className="rounded-xl bg-[#111a2e] p-4">
+            {status !== "playing" ? (
+              <>
+                <label className="mb-2 block text-sm text-slate-400">
+                  O'yin davomiyligi (daqiqa)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={minutes}
+                  onChange={(e) => setMinutes(Number(e.target.value))}
+                  className="mb-3 w-full rounded-lg bg-black/40 px-3 py-2 outline-none ring-1 ring-white/10 focus:ring-emerald-400"
+                />
+                <button
+                  onClick={start}
+                  disabled={humanCount < 2}
+                  className="w-full rounded-xl bg-emerald-500 px-4 py-3 font-semibold text-black hover:bg-emerald-400 disabled:opacity-40"
+                >
+                  {status === "finished" ? "Qayta boshlash" : "O'yinni boshlash"}
+                </button>
+                {humanCount < 2 && (
+                  <p className="mt-2 text-center text-xs text-slate-500">
+                    Kamida 2 o'yinchi kerak
+                  </p>
+                )}
+              </>
+            ) : (
+              <button
+                onClick={stop}
+                className="w-full rounded-xl bg-red-500 px-4 py-3 font-semibold text-white hover:bg-red-400"
+              >
+                O'yinni to'xtatish
+              </button>
+            )}
+          </div>
+
+          {/* Jamoalar */}
+          <Lobby players={players} />
+
+          {/* Buyruqlar oqimi — ustoz ikkala jamoani ko'radi */}
+          <TeamFeed
+            entries={feed}
+            showTeam
+            title="Buyruqlar oqimi (ikkala jamoa)"
+          />
+        </aside>
+      </div>
+    </main>
+  );
+}

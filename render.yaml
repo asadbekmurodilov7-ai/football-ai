@@ -1,0 +1,13 @@
+# Render Blueprint — o'yin serveri (Socket.io) uchun.
+# Render'da: New + → "Blueprint" → shu reponi tanlang → Apply.
+services:
+  - type: web
+    name: football-ai-server
+    runtime: node
+    plan: free # bepul; harakatsizlikdan keyin "uxlaydi" (birinchi ulanish sekin)
+    buildCommand: npm install
+    startCommand: npm run start:server
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false # Render dashboard'da qo'lda kiritiladi (ixtiyoriy)

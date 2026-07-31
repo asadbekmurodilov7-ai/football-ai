@@ -1,0 +1,195 @@
+// Bitta o'yin xonasi: o'yinchilar, jamoalar, raqamlar, holat.
+// Fizika (harakat/top/gol) engine.ts da; bu yerda faqat holat va boshqaruv.
+
+import { nanoid } from "nanoid";
+import type { ClientAction, GameState, Player, Team } from "../shared/types";
+import {
+  FIELD_W,
+  FIELD_H,
+  TEAM_SIZE,
+  GK_X_OFFSET,
+  DEFAULT_DURATION_SEC,
+} from "../shared/constants";
+
+// Server-ichki qo'shimcha ma'lumot (mijozga yuborilmaydi)
+interface PlayerExtra {
+  order: ClientAction; // joriy buyruq (harakat yoki bajarilishi kutilayotgan kick)
+  home: { x: number; y: number }; // kickoff/gol reset joyi
+}
+
+export class Room {
+  code: string;
+  hostSocketId: string | null = null;
+  // playerId -> socketId (kim qaysi ulanishda)
+  socketByPlayer = new Map<string, string>();
+  playerBySocket = new Map<string, string>();
+  extras = new Map<string, PlayerExtra>();
+
+  // top egaligi cooldown (kickdan keyin kicker darhol qayta olmasin)
+  ballCooldown = 0;
+  lastKicker: string | null = null;
+
+  state: GameState;
+
+  constructor(code: string) {
+    this.code = code;
+    this.state = {
+      code,
+      status: "lobby",
+      players: [],
+      ball: { x: FIELD_W / 2, y: FIELD_H / 2, vx: 0, vy: 0, ownerId: null },
+      score: { A: 0, B: 0 },
+      timeLeftMs: DEFAULT_DURATION_SEC * 1000,
+      field: { w: FIELD_W, h: FIELD_H },
+      winner: null,
+    };
+    this.addGoalkeepers();
+  }
+
+  get players(): Player[] {
+    return this.state.players;
+  }
+
+  // Har jamoaga bitta avtomatik darvozabon (#1). O'quvchilar #2 dan boshlanadi.
+  private addGoalkeepers() {
+    for (const team of ["A", "B"] as Team[]) {
+      const home = {
+        x: team === "A" ? GK_X_OFFSET : FIELD_W - GK_X_OFFSET,
+        y: FIELD_H / 2,
+      };
+      const gk: Player = {
+        id: nanoid(8),
+        name: "Darvozabon",
+        team,
+        number: 1,
+        x: home.x,
+        y: home.y,
+        vx: 0,
+        vy: 0,
+        hasBall: false,
+        isGK: true,
+      };
+      this.players.push(gk);
+      this.extras.set(gk.id, { order: { type: "stop" }, home });
+    }
+  }
+
+  private teamCount(team: Team): number {
+    return this.players.filter((p) => p.team === team).length;
+  }
+
+  private nextNumber(team: Team): number {
+    const used = new Set(
+      this.players.filter((p) => p.team === team).map((p) => p.number)
+    );
+    let n = 1;
+    while (used.has(n)) n++;
+    return n;
+  }
+
+  // Formatsiya: A chap yarmda (o'ng darvozaga hujum), B o'ng yarmda.
+  private homeFor(team: Team, slot: number): { x: number; y: number } {
+    const rows = Math.max(3, TEAM_SIZE);
+    const y = (FIELD_H * (slot + 1)) / (rows + 1);
+    // slot bo'yicha chuqurlikni biroz o'zgartiramiz (bir chiziqda turmasin)
+    const depth = 0.18 + (slot % 3) * 0.09; // 0.18..0.36
+    const x = team === "A" ? FIELD_W * depth : FIELD_W * (1 - depth);
+    return { x, y };
+  }
+
+  addPlayer(name: string, socketId: string): Player {
+    // Kichikroq jamoaga qo'shamiz (balans)
+    const team: Team = this.teamCount("A") <= this.teamCount("B") ? "A" : "B";
+    const number = this.nextNumber(team);
+    // Slot — darvozabonsiz o'yinchilar soni (formatsiya uchun)
+    const slot = this.players.filter((p) => p.team === team && !p.isGK).length;
+    const home = this.homeFor(team, slot);
+
+    const player: Player = {
+      id: nanoid(8),
+      name: name.slice(0, 20) || `O'yinchi ${number}`,
+      team,
+      number,
+      x: home.x,
+      y: home.y,
+      vx: 0,
+      vy: 0,
+      hasBall: false,
+    };
+    this.players.push(player);
+    this.extras.set(player.id, { order: { type: "stop" }, home });
+    this.socketByPlayer.set(player.id, socketId);
+    this.playerBySocket.set(socketId, player.id);
+    return player;
+  }
+
+  removeBySocket(socketId: string): boolean {
+    const playerId = this.playerBySocket.get(socketId);
+    if (!playerId) return false;
+    this.playerBySocket.delete(socketId);
+    this.socketByPlayer.delete(playerId);
+    this.extras.delete(playerId);
+    const idx = this.players.findIndex((p) => p.id === playerId);
+    if (idx >= 0) this.players.splice(idx, 1);
+    if (this.state.ball.ownerId === playerId) this.state.ball.ownerId = null;
+    return true;
+  }
+
+  getPlayer(id: string): Player | undefined {
+    return this.players.find((p) => p.id === id);
+  }
+
+  getExtra(id: string): PlayerExtra | undefined {
+    return this.extras.get(id);
+  }
+
+  setOrder(playerId: string, action: ClientAction) {
+    const extra = this.extras.get(playerId);
+    if (extra) extra.order = action;
+  }
+
+  resetPositions() {
+    for (const p of this.players) {
+      const extra = this.extras.get(p.id);
+      if (!extra) continue;
+      p.x = extra.home.x;
+      p.y = extra.home.y;
+      p.vx = 0;
+      p.vy = 0;
+      p.hasBall = false;
+      extra.order = { type: "stop" };
+    }
+    this.state.ball = {
+      x: FIELD_W / 2,
+      y: FIELD_H / 2,
+      vx: 0,
+      vy: 0,
+      ownerId: null,
+    };
+    this.ballCooldown = 0;
+    this.lastKicker = null;
+  }
+
+  start(durationSec: number) {
+    this.state.score = { A: 0, B: 0 };
+    this.state.winner = null;
+    this.state.timeLeftMs = Math.max(10, durationSec) * 1000;
+    this.resetPositions();
+    this.state.status = "playing";
+  }
+
+  stop() {
+    this.finish();
+  }
+
+  finish() {
+    this.state.status = "finished";
+    const { A, B } = this.state.score;
+    this.state.winner = A === B ? null : A > B ? "A" : "B";
+  }
+
+  // Faqat darvozabonlar qolgan bo'lsa (odam yo'q) xona bo'sh hisoblanadi
+  isEmpty(): boolean {
+    return this.socketByPlayer.size === 0 && this.hostSocketId === null;
+  }
+}

@@ -1,0 +1,245 @@
+// Football.ai o'yin serveri: Socket.io + authoritative tick loop.
+
+// MUHIM: env eng birinchi yuklanishi kerak (gemini.ts import'idan oldin)
+import "./env";
+
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { customAlphabet, nanoid } from "nanoid";
+import type {
+  ClientToServerEvents,
+  ServerToClientEvents,
+  FeedEntry,
+  Team,
+} from "../shared/types";
+import { TICK_MS, DEFAULT_DURATION_SEC } from "../shared/constants";
+import { Room } from "./room";
+import { step } from "./engine";
+import { parsePrompt } from "./gemini";
+
+// Render/hosting PORT ni beradi; lokalda SERVER_PORT yoki 3001.
+const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3001);
+const genCode = customAlphabet("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 4);
+
+const rooms = new Map<string, Room>();
+const socketToRoom = new Map<string, string>(); // socketId -> code
+
+function channel(code: string) {
+  return `room:${code}`;
+}
+
+// Jamoaga xos kanal — buyruq feed'i faqat shu jamoaga tarqaladi.
+function teamChannel(code: string, team: Team) {
+  return `room:${code}:${team}`;
+}
+
+const httpServer = createServer((req, res) => {
+  // Oddiy salomatlik tekshiruvi
+  if (req.url === "/health") {
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end("ok");
+    return;
+  }
+  res.writeHead(200, { "Content-Type": "text/plain" });
+  res.end("Football.ai game server");
+});
+
+const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
+  cors: { origin: "*" },
+});
+
+function emitLobby(room: Room) {
+  io.to(channel(room.code)).emit("lobby", {
+    players: room.state.players,
+    status: room.state.status,
+  });
+}
+
+io.on("connection", (socket) => {
+  // --- Ustoz: o'yin yaratish ---
+  socket.on("host:create", (cb) => {
+    let code = genCode();
+    while (rooms.has(code)) code = genCode();
+    const room = new Room(code);
+    room.hostSocketId = socket.id;
+    rooms.set(code, room);
+    socket.join(channel(code));
+    socketToRoom.set(socket.id, code);
+    cb({ code });
+    console.log(`[room] yaratildi: ${code}`);
+  });
+
+  // --- Ustoz ekrani mavjud xonaga ulanadi (masalan sahifa yangilanganda) ---
+  socket.on("host:watch", ({ code }, cb) => {
+    const room = rooms.get(code);
+    if (!room) return cb({ ok: false, message: "Bunday kodli o'yin yo'q" });
+    room.hostSocketId = socket.id;
+    socket.join(channel(code));
+    socketToRoom.set(socket.id, code);
+    cb({ ok: true });
+    emitLobby(room);
+  });
+
+  socket.on("host:start", ({ code, durationSec }) => {
+    const room = rooms.get(code);
+    if (!room) return;
+    const humans = room.players.filter((p) => !p.isGK).length;
+    if (humans < 2) {
+      socket.emit("error", { message: "Kamida 2 o'yinchi kerak" });
+      return;
+    }
+    room.start(durationSec || DEFAULT_DURATION_SEC);
+    emitLobby(room);
+    console.log(`[room] ${code} boshlandi (${humans} o'yinchi)`);
+  });
+
+  socket.on("host:stop", ({ code }) => {
+    const room = rooms.get(code);
+    if (!room) return;
+    room.stop();
+    emitLobby(room);
+  });
+
+  // --- O'quvchi: kod bilan qo'shilish ---
+  socket.on("player:join", ({ code, name }, cb) => {
+    const room = rooms.get(code);
+    if (!room) return cb({ ok: false, message: "Bunday kodli o'yin topilmadi" });
+    if (room.state.status !== "lobby") {
+      return cb({ ok: false, message: "O'yin allaqachon boshlangan" });
+    }
+    const player = room.addPlayer(name, socket.id);
+    socket.join(channel(code));
+    socket.join(teamChannel(code, player.team));
+    socketToRoom.set(socket.id, code);
+    cb({
+      ok: true,
+      playerId: player.id,
+      team: player.team,
+      number: player.number,
+    });
+    emitLobby(room);
+    console.log(`[room] ${code}: ${player.name} qo'shildi (${player.team}#${player.number})`);
+  });
+
+  // --- O'quvchi: prompt yuborish ---
+  socket.on("player:prompt", async ({ code, text }) => {
+    const room = rooms.get(code);
+    if (!room) return;
+    const playerId = room.playerBySocket.get(socket.id);
+    if (!playerId) return;
+    const player = room.getPlayer(playerId);
+    if (!player) return;
+    if (room.state.status !== "playing") {
+      socket.emit("action:result", {
+        ok: false,
+        message: "O'yin hali boshlanmagan",
+      });
+      return;
+    }
+
+    const teammates = room.players
+      .filter((p) => p.team === player.team && p.id !== player.id)
+      .map((p) => p.number)
+      .sort((a, b) => a - b);
+
+    try {
+      const { action, source } = await parsePrompt(text, {
+        number: player.number,
+        teamName: player.team,
+        teammateNumbers: teammates,
+      });
+      room.setOrder(playerId, action);
+      const message = describe(action, source);
+      socket.emit("action:result", {
+        ok: true,
+        action,
+        message,
+      });
+
+      // Jamoa aloqasi: buyruqni faqat jamoadoshlarga (va ustozga) ko'rsatamiz.
+      // Raqib jamoa bu feed'ni umuman olmaydi.
+      const entry: FeedEntry = {
+        id: nanoid(8),
+        playerId,
+        team: player.team,
+        number: player.number,
+        name: player.name,
+        text: text.slice(0, 120),
+        message,
+        ts: Date.now(),
+      };
+      io.to(teamChannel(code, player.team)).emit("team:feed", entry);
+      if (room.hostSocketId) {
+        io.to(room.hostSocketId).emit("team:feed", entry);
+      }
+    } catch (err) {
+      socket.emit("action:result", {
+        ok: false,
+        message: "Buyruqni tushunib bo'lmadi",
+      });
+    }
+  });
+
+  socket.on("disconnect", () => {
+    const code = socketToRoom.get(socket.id);
+    socketToRoom.delete(socket.id);
+    if (!code) return;
+    const room = rooms.get(code);
+    if (!room) return;
+    const removed = room.removeBySocket(socket.id);
+    if (room.hostSocketId === socket.id) room.hostSocketId = null;
+    if (removed) emitLobby(room);
+    // Bo'sh xonani tozalash
+    if (room.isEmpty()) {
+      rooms.delete(code);
+      console.log(`[room] ${code} bo'shadi va o'chirildi`);
+    }
+  });
+});
+
+function describe(
+  action: { type: string; direction?: string; targetNumber?: number },
+  source: string
+): string {
+  const src = source === "keyword" ? "🔤" : source === "ai" ? "🤖" : "•";
+  const dirUz: Record<string, string> = {
+    up: "tepaga",
+    down: "pastga",
+    left: "chapga",
+    right: "o'ngga",
+    goal: "darvoza tomon",
+    own_goal: "himoyaga",
+    ball: "top tomon",
+  };
+  switch (action.type) {
+    case "move":
+      return `${src} Yurish: ${dirUz[action.direction ?? "ball"] ?? action.direction}`;
+    case "pass":
+      return `${src} Uzatish → ${action.targetNumber}-raqam`;
+    case "shoot":
+      return `${src} Zarba!`;
+    case "stop":
+      return `${src} To'xtash`;
+    default:
+      return src;
+  }
+}
+
+// --- Tick loop ---
+let last = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  const dt = now - last;
+  last = now;
+  for (const room of rooms.values()) {
+    if (room.state.status === "playing") step(room, dt);
+    // Bo'sh bo'lmasa holatni yuboramiz (lobby'da ham maydonni ko'rsatish uchun)
+    if (room.state.players.length > 0 || room.hostSocketId) {
+      io.to(channel(room.code)).emit("state", room.state);
+    }
+  }
+}, TICK_MS);
+
+httpServer.listen(PORT, () => {
+  console.log(`⚽ Football.ai server: http://localhost:${PORT}`);
+});

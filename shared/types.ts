@@ -1,0 +1,105 @@
+// Football.ai — frontend va server uchun umumiy tiplar
+
+export type Team = "A" | "B";
+
+export type GameStatus = "lobby" | "playing" | "finished";
+
+export interface Player {
+  id: string;
+  name: string;
+  team: Team;
+  number: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  // Harakat maqsadi (target). Yo'q bo'lsa o'yinchi turibdi.
+  targetX?: number;
+  targetY?: number;
+  hasBall: boolean;
+  isGK?: boolean; // darvozabon (avtomatik bot)
+}
+
+export interface Ball {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  ownerId: string | null;
+}
+
+export interface GameState {
+  code: string;
+  status: GameStatus;
+  players: Player[];
+  ball: Ball;
+  score: { A: number; B: number };
+  timeLeftMs: number;
+  field: { w: number; h: number };
+  winner: Team | null; // status === 'finished' bo'lganda
+}
+
+// Gemini (yoki fallback parser) qaytaradigan buyruq
+export type ActionType = "move" | "pass" | "shoot" | "stop";
+export type Direction =
+  | "up"
+  | "down"
+  | "left"
+  | "right"
+  | "goal" // raqib darvozasi tomon
+  | "own_goal" // o'z darvozasi tomon (himoya)
+  | "ball"; // top tomon yugur
+
+export interface ClientAction {
+  type: ActionType;
+  direction?: Direction;
+  targetNumber?: number; // pass uchun jamoadosh raqami
+}
+
+// Jamoa ichidagi buyruq/aloqa yozuvi — faqat jamoadoshlarga (va ustozga)
+// yuboriladi, raqib jamoa ko'rmaydi.
+export interface FeedEntry {
+  id: string;
+  playerId: string;
+  team: Team;
+  number: number;
+  name: string;
+  text: string; // o'quvchi yozgan xom buyruq
+  message: string; // qanday tushunilgani (🔤/🤖 bilan)
+  ts: number;
+}
+
+// ---- Socket hodisalari ----
+
+export interface ServerToClientEvents {
+  state: (state: GameState) => void;
+  lobby: (data: { players: Player[]; status: GameStatus }) => void;
+  "action:result": (data: {
+    ok: boolean;
+    action?: ClientAction;
+    message: string;
+  }) => void;
+  "team:feed": (entry: FeedEntry) => void;
+  error: (data: { message: string }) => void;
+}
+
+export interface ClientToServerEvents {
+  "host:create": (
+    cb: (res: { code: string }) => void
+  ) => void;
+  "host:watch": (
+    data: { code: string },
+    cb: (res: { ok: boolean; message?: string }) => void
+  ) => void;
+  "host:start": (data: { code: string; durationSec: number }) => void;
+  "host:stop": (data: { code: string }) => void;
+  "player:join": (
+    data: { code: string; name: string },
+    cb: (
+      res:
+        | { ok: true; playerId: string; team: Team; number: number }
+        | { ok: false; message: string }
+    ) => void
+  ) => void;
+  "player:prompt": (data: { code: string; text: string }) => void;
+}

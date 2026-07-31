@@ -1,0 +1,325 @@
+// O'yin fizikasi: harakat, top egaligi, uzatish/zarba, gol, taймер.
+// Server authoritative — har tick shu step() chaqiriladi.
+
+import type { Player, Team } from "../shared/types";
+import { Room } from "./room";
+import {
+  FIELD_W,
+  FIELD_H,
+  GOAL_HEIGHT,
+  PLAYER_RADIUS,
+  PLAYER_SPEED,
+  BALL_RADIUS,
+  CONTROL_RADIUS,
+  DRIBBLE_OFFSET,
+  PASS_SPEED,
+  SHOOT_SPEED,
+  BALL_FRICTION,
+  GK_X_OFFSET,
+  GK_SPEED,
+} from "../shared/constants";
+
+const GOAL_TOP = (FIELD_H - GOAL_HEIGHT) / 2;
+const GOAL_BOTTOM = (FIELD_H + GOAL_HEIGHT) / 2;
+const BALL_COOLDOWN_TICKS = 12;
+const WALL_RESTITUTION = 0.6;
+
+// Jamoaning hujum qiladigan darvozasi markazi
+function attackGoal(team: Team): { x: number; y: number } {
+  return { x: team === "A" ? FIELD_W : 0, y: FIELD_H / 2 };
+}
+function ownGoal(team: Team): { x: number; y: number } {
+  return { x: team === "A" ? 0 : FIELD_W, y: FIELD_H / 2 };
+}
+
+function unit(dx: number, dy: number): { x: number; y: number } {
+  const d = Math.hypot(dx, dy);
+  if (d < 0.0001) return { x: 0, y: 0 };
+  return { x: dx / d, y: dy / d };
+}
+
+// Bitta o'yinchi tezligini joriy buyruqqa qarab belgilaydi
+function applyOrder(room: Room, p: Player) {
+  const extra = room.getExtra(p.id);
+  if (!extra) return;
+  const order = extra.order;
+  const ball = room.state.ball;
+
+  const setVel = (ux: number, uy: number) => {
+    p.vx = ux * PLAYER_SPEED;
+    p.vy = uy * PLAYER_SPEED;
+  };
+
+  switch (order.type) {
+    case "stop":
+      p.vx = 0;
+      p.vy = 0;
+      return;
+    case "pass":
+    case "shoot": {
+      // Topga ega bo'lmasa — top tomon yuguradi (kick egalik olgach bajariladi)
+      if (ball.ownerId !== p.id) {
+        const u = unit(ball.x - p.x, ball.y - p.y);
+        setVel(u.x, u.y);
+      } else {
+        p.vx = 0;
+        p.vy = 0;
+      }
+      return;
+    }
+    case "move": {
+      const dir = order.direction ?? "ball";
+      let ux = 0;
+      let uy = 0;
+      switch (dir) {
+        case "up":
+          uy = -1;
+          break;
+        case "down":
+          uy = 1;
+          break;
+        case "left":
+          ux = -1;
+          break;
+        case "right":
+          ux = 1;
+          break;
+        case "goal": {
+          const g = attackGoal(p.team);
+          const u = unit(g.x - p.x, g.y - p.y);
+          ux = u.x;
+          uy = u.y;
+          break;
+        }
+        case "own_goal": {
+          const g = ownGoal(p.team);
+          const u = unit(g.x - p.x, g.y - p.y);
+          ux = u.x;
+          uy = u.y;
+          break;
+        }
+        case "ball":
+        default: {
+          const u = unit(ball.x - p.x, ball.y - p.y);
+          ux = u.x;
+          uy = u.y;
+          break;
+        }
+      }
+      setVel(ux, uy);
+      return;
+    }
+  }
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function gkLineX(team: Team): number {
+  return team === "A" ? GK_X_OFFSET : FIELD_W - GK_X_OFFSET;
+}
+
+// Darvozabon boti: chizig'ida turib, top y-holatini kuzatadi
+function gkVelocity(room: Room, p: Player) {
+  const ball = room.state.ball;
+  const lineX = gkLineX(p.team);
+  const targetY = clamp(
+    ball.y,
+    GOAL_TOP + PLAYER_RADIUS,
+    GOAL_BOTTOM - PLAYER_RADIUS
+  );
+  p.vx = clamp(lineX - p.x, -GK_SPEED, GK_SPEED);
+  p.vy = clamp(targetY - p.y, -GK_SPEED, GK_SPEED);
+}
+
+// O'yinchilar bir-birining ustiga chiqmasligi (jamoalar aralashmasligi)
+function resolveCollisions(players: Player[]) {
+  const minDist = PLAYER_RADIUS * 2;
+  for (let i = 0; i < players.length; i++) {
+    for (let j = i + 1; j < players.length; j++) {
+      const a = players[i];
+      const b = players[j];
+      let dx = b.x - a.x;
+      let dy = b.y - a.y;
+      let d = Math.hypot(dx, dy);
+      if (d === 0) {
+        dx = Math.random() - 0.5;
+        dy = Math.random() - 0.5;
+        d = Math.hypot(dx, dy) || 1;
+      }
+      if (d < minDist) {
+        const overlap = (minDist - d) / 2;
+        const ux = dx / d;
+        const uy = dy / d;
+        // Darvozabonni chizig'idan surmaymiz — faqat maydon o'yinchilarini itaramiz
+        const aMove = a.isGK ? 0 : 1;
+        const bMove = b.isGK ? 0 : 1;
+        const total = aMove + bMove || 1;
+        a.x -= ux * overlap * (aMove * 2) / total;
+        a.y -= uy * overlap * (aMove * 2) / total;
+        b.x += ux * overlap * (bMove * 2) / total;
+        b.y += uy * overlap * (bMove * 2) / total;
+      }
+    }
+  }
+}
+
+export function step(room: Room, dtMs: number) {
+  const s = room.state;
+  if (s.status !== "playing") return;
+
+  // Taймер
+  s.timeLeftMs -= dtMs;
+  if (s.timeLeftMs <= 0) {
+    s.timeLeftMs = 0;
+    room.finish();
+    return;
+  }
+
+  if (room.ballCooldown > 0) room.ballCooldown--;
+
+  // 1) Tezliklar (darvozabon — bot, qolganlar — buyruq bo'yicha)
+  for (const p of s.players) {
+    if (p.isGK) gkVelocity(room, p);
+    else applyOrder(room, p);
+  }
+
+  // 2) O'yinchilarni harakatlantirish + maydon ichida ushlab turish
+  for (const p of s.players) {
+    p.x = clamp(p.x + p.vx, PLAYER_RADIUS, FIELD_W - PLAYER_RADIUS);
+    p.y = clamp(p.y + p.vy, PLAYER_RADIUS, FIELD_H - PLAYER_RADIUS);
+  }
+
+  // 2b) To'qnashuv — o'yinchilar bir-biriga kirib ketmaydi
+  resolveCollisions(s.players);
+  for (const p of s.players) {
+    if (p.isGK) {
+      // Darvozabonni chizig'ida va darvoza oldida ushlab turamiz
+      p.x = gkLineX(p.team);
+      p.y = clamp(p.y, GOAL_TOP - 10, GOAL_BOTTOM + 10);
+    }
+    p.x = clamp(p.x, PLAYER_RADIUS, FIELD_W - PLAYER_RADIUS);
+    p.y = clamp(p.y, PLAYER_RADIUS, FIELD_H - PLAYER_RADIUS);
+  }
+
+  const ball = s.ball;
+
+  // 3) Egalik olish (top bo'sh bo'lsa, eng yaqin o'yinchi oladi)
+  if (ball.ownerId === null) {
+    let best: Player | null = null;
+    let bestD = CONTROL_RADIUS;
+    for (const p of s.players) {
+      if (room.ballCooldown > 0 && p.id === room.lastKicker) continue;
+      const d = Math.hypot(ball.x - p.x, ball.y - p.y);
+      if (d <= bestD) {
+        best = p;
+        bestD = d;
+      }
+    }
+    if (best) ball.ownerId = best.id;
+  }
+
+  // 3b) Darvozabon topni ushlasa — darhol raqib tomonga uzoqqa tepadi (clearance)
+  if (ball.ownerId !== null) {
+    const owner = room.getPlayer(ball.ownerId);
+    if (owner && owner.isGK) {
+      const g = attackGoal(owner.team);
+      const u = unit(g.x - ball.x, g.y - ball.y);
+      ball.vx = u.x * SHOOT_SPEED * 0.9;
+      ball.vy = u.y * SHOOT_SPEED * 0.9;
+      ball.ownerId = null;
+      room.lastKicker = owner.id;
+      room.ballCooldown = BALL_COOLDOWN_TICKS;
+    }
+  }
+
+  // 4) Kick (pass/shoot) — faqat topga ega o'yinchi bajaradi
+  for (const p of s.players) {
+    const extra = room.getExtra(p.id);
+    if (!extra) continue;
+    const order = extra.order;
+    if ((order.type === "pass" || order.type === "shoot") && ball.ownerId === p.id) {
+      if (order.type === "shoot") {
+        const g = attackGoal(p.team);
+        const u = unit(g.x - ball.x, g.y - ball.y);
+        ball.vx = u.x * SHOOT_SPEED;
+        ball.vy = u.y * SHOOT_SPEED;
+      } else {
+        // pass: raqamli jamoadoshga
+        const mate = s.players.find(
+          (q) => q.team === p.team && q.number === order.targetNumber && q.id !== p.id
+        );
+        const target = mate ? { x: mate.x, y: mate.y } : attackGoal(p.team);
+        const u = unit(target.x - ball.x, target.y - ball.y);
+        ball.vx = u.x * PASS_SPEED;
+        ball.vy = u.y * PASS_SPEED;
+      }
+      ball.ownerId = null;
+      room.lastKicker = p.id;
+      room.ballCooldown = BALL_COOLDOWN_TICKS;
+      extra.order = { type: "stop" };
+    }
+  }
+
+  // 5) Top harakati
+  if (ball.ownerId !== null) {
+    const owner = room.getPlayer(ball.ownerId);
+    if (!owner) {
+      ball.ownerId = null;
+    } else {
+      // Egasi oldida (hujum tomon) dribbling
+      const dirX = owner.team === "A" ? 1 : -1;
+      ball.x = clamp(owner.x + dirX * DRIBBLE_OFFSET, BALL_RADIUS, FIELD_W - BALL_RADIUS);
+      ball.y = owner.y;
+      ball.vx = 0;
+      ball.vy = 0;
+    }
+  }
+
+  if (ball.ownerId === null) {
+    ball.x += ball.vx;
+    ball.y += ball.vy;
+    ball.vx *= BALL_FRICTION;
+    ball.vy *= BALL_FRICTION;
+    if (Math.abs(ball.vx) < 0.05) ball.vx = 0;
+    if (Math.abs(ball.vy) < 0.05) ball.vy = 0;
+
+    // Yuqori/pastki devor
+    if (ball.y < BALL_RADIUS) {
+      ball.y = BALL_RADIUS;
+      ball.vy = -ball.vy * WALL_RESTITUTION;
+    } else if (ball.y > FIELD_H - BALL_RADIUS) {
+      ball.y = FIELD_H - BALL_RADIUS;
+      ball.vy = -ball.vy * WALL_RESTITUTION;
+    }
+
+    // Chap/o'ng: darvoza yoki devor
+    const inMouth = ball.y >= GOAL_TOP && ball.y <= GOAL_BOTTOM;
+    if (ball.x <= BALL_RADIUS) {
+      if (inMouth) {
+        // Chap darvoza -> B gol urdi (B chapga hujum qiladi)
+        onGoal(room, "B");
+        return;
+      }
+      ball.x = BALL_RADIUS;
+      ball.vx = -ball.vx * WALL_RESTITUTION;
+    } else if (ball.x >= FIELD_W - BALL_RADIUS) {
+      if (inMouth) {
+        // O'ng darvoza -> A gol urdi
+        onGoal(room, "A");
+        return;
+      }
+      ball.x = FIELD_W - BALL_RADIUS;
+      ball.vx = -ball.vx * WALL_RESTITUTION;
+    }
+  }
+
+  // 6) hasBall bayroqlari
+  for (const p of s.players) p.hasBall = ball.ownerId === p.id;
+}
+
+function onGoal(room: Room, scorer: Team) {
+  room.state.score[scorer]++;
+  room.resetPositions();
+}
