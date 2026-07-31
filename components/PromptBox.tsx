@@ -21,6 +21,7 @@ export default function PromptBox({
   disabled?: boolean;
 }) {
   const [text, setText] = useState("");
+  const [open, setOpen] = useState(false);
 
   const send = (value: string) => {
     const v = value.trim();
@@ -29,8 +30,36 @@ export default function PromptBox({
     setText("");
   };
 
+  // Mobil'da yuqori-o'ngda, kompyuterda past-o'ngda (pastdagi joystickka xalaqit bermaydi)
+  const wrap = "fixed right-3 top-20 sm:top-auto sm:bottom-4 sm:right-4 z-40";
+
+  if (!open) {
+    return (
+      <div className={wrap}>
+        <button
+          onClick={() => setOpen(true)}
+          className="flex items-center gap-1.5 rounded-full bg-[#0f1830]/95 px-3.5 py-2 text-sm font-semibold text-emerald-300 shadow-xl ring-1 ring-white/10 backdrop-blur"
+        >
+          💬 Buyruq / AI
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div className="fixed bottom-4 right-4 z-20 w-[min(92vw,380px)] rounded-2xl border border-white/10 bg-[#0f1830]/95 p-3 shadow-2xl backdrop-blur">
+    <div className={`${wrap} w-[min(92vw,380px)] rounded-2xl border border-white/10 bg-[#0f1830]/95 p-3 shadow-2xl backdrop-blur`}>
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+          Buyruq / AI
+        </span>
+        <button
+          onClick={() => setOpen(false)}
+          className="rounded-md px-2 py-0.5 text-sm text-slate-400 hover:bg-white/10"
+        >
+          ✕
+        </button>
+      </div>
+
       <div className="mb-2 flex flex-wrap gap-1.5">
         {QUICK.map((q) => (
           <button

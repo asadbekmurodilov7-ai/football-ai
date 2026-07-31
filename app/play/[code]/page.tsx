@@ -8,8 +8,16 @@ import Field from "@/components/Field";
 import Scoreboard from "@/components/Scoreboard";
 import PromptBox from "@/components/PromptBox";
 import TeamFeed from "@/components/TeamFeed";
+import TouchControls from "@/components/TouchControls";
 import type { GameState, Team, FeedEntry } from "@shared/types";
-import { TEAM_COLORS, TEAM_NAMES } from "@shared/constants";
+import { TEAM_COLORS, TEAM_NAMES, STAMINA_MAX } from "@shared/constants";
+
+interface MatchEvent {
+  kind: "goal" | "start" | "end";
+  text: string;
+  team?: Team;
+  ts: number;
+}
 
 interface Me {
   playerId: string;
@@ -28,6 +36,7 @@ export default function PlayPage({
   const [state, setState] = useState<GameState | null>(null);
   const [lastResult, setLastResult] = useState<string>("");
   const [feed, setFeed] = useState<FeedEntry[]>([]);
+  const [event, setEvent] = useState<MatchEvent | null>(null);
   const [error, setError] = useState("");
   const [joining, setJoining] = useState(false);
   const joinedRef = useRef(false);
@@ -92,23 +101,32 @@ export default function PlayPage({
       setLastResult(d.message);
     const onFeed = (entry: FeedEntry) =>
       setFeed((prev) => [entry, ...prev].slice(0, 12));
+    const onEvent = (ev: MatchEvent) => {
+      setEvent(ev);
+      setTimeout(
+        () => setEvent((cur) => (cur && cur.ts === ev.ts ? null : cur)),
+        3500
+      );
+    };
     socket.on("state", onState);
     socket.on("action:result", onResult);
     socket.on("team:feed", onFeed);
+    socket.on("match:event", onEvent);
     return () => {
       socket.off("state", onState);
       socket.off("action:result", onResult);
       socket.off("team:feed", onFeed);
+      socket.off("match:event", onEvent);
     };
   }, []);
 
-  // Klaviatura boshqaruvi: strelka/WASD — harakat, SPACE — top olish/zarba.
+  // Klaviatura boshqaruvi: strelka/WASD — harakat, Shift — sprint, SPACE — top/zarba, E — pas.
   // Matn maydoniga yozayotganda ishlamaydi (prompt yozishga xalaqit bermaydi).
   useEffect(() => {
     if (!me) return;
     const MOVE = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyW", "KeyA", "KeyS", "KeyD"];
     const keys = new Set<string>();
-    let last = { dx: 0, dy: 0 };
+    let last = { dx: 0, dy: 0, sprint: false };
     const sendInput = () => {
       let dx = 0;
       let dy = 0;
@@ -116,9 +134,10 @@ export default function PlayPage({
       if (keys.has("ArrowRight") || keys.has("KeyD")) dx += 1;
       if (keys.has("ArrowUp") || keys.has("KeyW")) dy -= 1;
       if (keys.has("ArrowDown") || keys.has("KeyS")) dy += 1;
-      if (dx !== last.dx || dy !== last.dy) {
-        last = { dx, dy };
-        getSocket().emit("player:input", { code, dx, dy });
+      const sprint = keys.has("ShiftLeft") || keys.has("ShiftRight");
+      if (dx !== last.dx || dy !== last.dy || sprint !== last.sprint) {
+        last = { dx, dy, sprint };
+        getSocket().emit("player:input", { code, dx, dy, sprint });
       }
     };
     const typing = () =>
@@ -131,7 +150,12 @@ export default function PlayPage({
         getSocket().emit("player:space", { code });
         return;
       }
-      if (MOVE.includes(e.code)) {
+      if (e.code === "KeyE") {
+        e.preventDefault();
+        getSocket().emit("player:pass", { code });
+        return;
+      }
+      if (MOVE.includes(e.code) || e.code === "ShiftLeft" || e.code === "ShiftRight") {
         e.preventDefault();
         if (!keys.has(e.code)) {
           keys.add(e.code);
@@ -223,9 +247,19 @@ export default function PlayPage({
   }
 
   const isPlaying = state?.status === "playing";
+  const meP = state?.players.find((p) => p.id === me.playerId);
+  const stamina = meP?.stamina ?? STAMINA_MAX;
+  const myGoals = meP?.goals ?? 0;
 
   return (
     <main className="mx-auto max-w-4xl p-4 pb-56">
+      {/* Match hodisasi toast (gol, boshlanish, tugash) */}
+      {event && (
+        <div className="fixed left-1/2 top-3 z-50 -translate-x-1/2 rounded-full bg-black/85 px-5 py-2 text-sm font-bold text-white shadow-2xl ring-1 ring-white/10">
+          {event.text}
+        </div>
+      )}
+
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div
           className="flex items-center gap-2 rounded-xl px-3 py-1.5 text-sm font-semibold"
@@ -237,17 +271,40 @@ export default function PlayPage({
           <span>
             {TEAM_NAMES[me.team]} · siz #{me.number}
           </span>
+          {myGoals > 0 && <span className="rounded bg-black/30 px-1.5">⚽ {myGoals}</span>}
         </div>
         <Scoreboard state={state} />
       </div>
 
+      {/* Stamina (sprint quvvati) */}
+      {isPlaying && (
+        <div className="mb-2 flex items-center gap-2">
+          <span className="text-xs text-slate-400">⚡</span>
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full transition-all"
+              style={{
+                width: `${(stamina / STAMINA_MAX) * 100}%`,
+                background: stamina > 30 ? "#34d399" : "#f59e0b",
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       <Field state={state} highlightPlayerId={me.playerId} />
 
       {isPlaying && (
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-lg bg-black/20 px-3 py-1.5 text-center text-xs text-slate-400">
-          <span>⌨️ <b className="text-slate-200">Strelka / WASD</b> — yurish</span>
-          <span>␣ <b className="text-slate-200">SPACE</b> — topni ol / zarba</span>
-          <span className="text-slate-500">(pastdagi oynaga yozsangiz — buyruq/AI)</span>
+        <div className="mt-2 hidden flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-lg bg-black/20 px-3 py-1.5 text-center text-xs text-slate-400 sm:flex">
+          <span>⌨️ <b className="text-slate-200">Strelka/WASD</b> yurish</span>
+          <span><b className="text-slate-200">Shift</b> sprint</span>
+          <span>␣ <b className="text-slate-200">SPACE</b> top/zarba</span>
+          <span><b className="text-slate-200">E</b> pas</span>
+        </div>
+      )}
+      {isPlaying && (
+        <div className="mt-2 rounded-lg bg-black/20 px-3 py-1.5 text-center text-xs text-slate-400 sm:hidden">
+          📱 Chapdagi joystick — yurish · <b className="text-emerald-300">⚽</b> top/zarba · <b className="text-sky-300">👟</b> pas · <b className="text-yellow-300">⚡</b> sprint
         </div>
       )}
 
@@ -273,6 +330,16 @@ export default function PlayPage({
         lastResult={lastResult}
         disabled={!isPlaying}
       />
+
+      {isPlaying && (
+        <TouchControls
+          onInput={(dx, dy, sprint) =>
+            getSocket().emit("player:input", { code, dx, dy, sprint })
+          }
+          onSpace={() => getSocket().emit("player:space", { code })}
+          onPass={() => getSocket().emit("player:pass", { code })}
+        />
+      )}
     </main>
   );
 }

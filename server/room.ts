@@ -9,13 +9,24 @@ import {
   TEAM_SIZE,
   GK_X_OFFSET,
   DEFAULT_DURATION_SEC,
+  STAMINA_MAX,
+  TEAM_NAMES,
 } from "../shared/constants";
+
+// Match hodisasi (gol/boshlanish/tugash) — index tick loop uni yuboradi
+export interface MatchEvent {
+  kind: "goal" | "start" | "end";
+  text: string;
+  team?: Team;
+  ts: number;
+}
 
 // Server-ichki qo'shimcha ma'lumot (mijozga yuborilmaydi)
 interface PlayerExtra {
   order: ClientAction; // joriy buyruq (harakat yoki bajarilishi kutilayotgan kick)
   home: { x: number; y: number }; // kickoff/gol reset joyi
   input?: { dx: number; dy: number }; // klaviatura harakat vektori (bo'lsa order'dan ustun)
+  sprint?: boolean; // Shift bosilganmi
 }
 
 export class Room {
@@ -29,6 +40,13 @@ export class Room {
   // top egaligi cooldown (kickdan keyin kicker darhol qayta olmasin)
   ballCooldown = 0;
   lastKicker: string | null = null;
+
+  // Bot qiyinlik darajasi: 1=oson, 2=o'rta, 3=qiyin
+  botLevel = 2;
+  // Top egasi harakatsiz turgan tick soni (muzlashning oldini olish uchun)
+  ownerStillTicks = 0;
+  // Yuborilishi kutilayotgan match hodisalari (index drain qiladi)
+  pendingEvents: MatchEvent[] = [];
 
   state: GameState;
 
@@ -116,6 +134,8 @@ export class Room {
       vx: 0,
       vy: 0,
       hasBall: false,
+      goals: 0,
+      stamina: STAMINA_MAX,
     };
     this.players.push(player);
     this.extras.set(player.id, { order: { type: "stop" }, home });
@@ -144,6 +164,8 @@ export class Room {
       vy: 0,
       hasBall: false,
       isBot: true,
+      goals: 0,
+      stamina: STAMINA_MAX,
     };
     this.players.push(bot);
     this.extras.set(bot.id, { order: { type: "stop" }, home });
@@ -211,9 +233,16 @@ export class Room {
     if (extra) extra.order = action;
   }
 
-  setInput(playerId: string, dx: number, dy: number) {
+  pushEvent(kind: MatchEvent["kind"], text: string, team?: Team) {
+    this.pendingEvents.push({ kind, text, team, ts: Date.now() });
+  }
+
+  setInput(playerId: string, dx: number, dy: number, sprint = false) {
     const extra = this.extras.get(playerId);
-    if (extra) extra.input = { dx: Math.sign(dx), dy: Math.sign(dy) };
+    if (extra) {
+      extra.input = { dx: Math.sign(dx), dy: Math.sign(dy) };
+      extra.sprint = sprint;
+    }
   }
 
   resetPositions() {
@@ -225,8 +254,10 @@ export class Room {
       p.vx = 0;
       p.vy = 0;
       p.hasBall = false;
+      p.stamina = STAMINA_MAX;
       extra.order = { type: "stop" };
       extra.input = { dx: 0, dy: 0 };
+      extra.sprint = false;
     }
     this.state.ball = {
       x: FIELD_W / 2,
@@ -237,14 +268,17 @@ export class Room {
     };
     this.ballCooldown = 0;
     this.lastKicker = null;
+    this.ownerStillTicks = 0;
   }
 
   start(durationSec: number) {
     this.state.score = { A: 0, B: 0 };
     this.state.winner = null;
     this.state.timeLeftMs = Math.max(10, durationSec) * 1000;
+    for (const p of this.players) p.goals = 0; // statistika noldan
     this.resetPositions();
     this.state.status = "playing";
+    this.pushEvent("start", "🏁 O'yin boshlandi!");
   }
 
   stop() {
@@ -255,6 +289,10 @@ export class Room {
     this.state.status = "finished";
     const { A, B } = this.state.score;
     this.state.winner = A === B ? null : A > B ? "A" : "B";
+    const text = this.state.winner
+      ? `🏆 ${TEAM_NAMES[this.state.winner]} g'olib!`
+      : "🤝 Durrang!";
+    this.pushEvent("end", text, this.state.winner ?? undefined);
   }
 
   // Faqat darvozabonlar qolgan bo'lsa (odam yo'q) xona bo'sh hisoblanadi

@@ -18,6 +18,13 @@ import {
   BALL_FRICTION,
   GK_X_OFFSET,
   GK_SPEED,
+  SPRINT_MULT,
+  STAMINA_MAX,
+  STAMINA_DRAIN,
+  STAMINA_REGEN,
+  SPRINT_MIN,
+  HOLD_RELEASE_TICKS,
+  TEAM_NAMES,
 } from "../shared/constants";
 
 const GOAL_TOP = (FIELD_H - GOAL_HEIGHT) / 2;
@@ -134,8 +141,41 @@ function gkVelocity(room: Room, p: Player) {
   p.vy = clamp(targetY - p.y, -GK_SPEED, GK_SPEED);
 }
 
-// Bot goalgacha shu masofada zarba urishga urinadi
-const BOT_SHOOT_RANGE = 260;
+// Bot qiyinlik darajasi parametrlari (1=oson, 2=o'rta, 3=qiyin)
+function botParams(level: number) {
+  switch (level) {
+    case 1:
+      return { speed: 0.82, tackle: 0.03, shootRange: 210, pass: 0 };
+    case 3:
+      return { speed: 1.15, tackle: 0.1, shootRange: 300, pass: 0.04 };
+    default:
+      return { speed: 1.0, tackle: 0.06, shootRange: 260, pass: 0.02 };
+  }
+}
+
+// Pas uchun eng yaxshi jamoadosh: oldinda (hujum tomon) turgan eng yaqini,
+// bo'lmasa umuman eng yaqin jamoadosh.
+function bestForwardTeammate(players: Player[], p: Player): Player | null {
+  const forward = (m: Player) =>
+    p.team === "A" ? m.x > p.x + 8 : m.x < p.x - 8;
+  let best: Player | null = null;
+  let bd = Infinity;
+  let any: Player | null = null;
+  let ad = Infinity;
+  for (const m of players) {
+    if (m.id === p.id || m.team !== p.team || m.isGK) continue;
+    const d = Math.hypot(m.x - p.x, m.y - p.y);
+    if (d < ad) {
+      ad = d;
+      any = m;
+    }
+    if (forward(m) && d < bd) {
+      bd = d;
+      best = m;
+    }
+  }
+  return best || any;
+}
 
 // Jamoadagi (darvozabonsiz) topga eng yaqin o'yinchi id'si — kim quvishini hal qilish uchun
 function nearestOutfieldToBallId(
@@ -156,14 +196,15 @@ function nearestOutfieldToBallId(
   return best;
 }
 
-// AI bot maydon o'yinchisi: topni quvadi, egallasa darvoza tomon suradi va yaqinlashsa zarba uradi.
+// AI bot maydon o'yinchisi: topni quvadi, egallasa darvoza tomon suradi/pas beradi, yaqinlashsa zarba uradi.
 function botControl(room: Room, p: Player) {
   const s = room.state;
   const ball = s.ball;
   const extra = room.getExtra(p.id);
+  const cfg = botParams(room.botLevel);
   const setVel = (ux: number, uy: number) => {
-    p.vx = ux * PLAYER_SPEED;
-    p.vy = uy * PLAYER_SPEED;
+    p.vx = ux * PLAYER_SPEED * cfg.speed;
+    p.vy = uy * PLAYER_SPEED * cfg.speed;
   };
   const toward = (tx: number, ty: number) => {
     const u = unit(tx - p.x, ty - p.y);
@@ -175,13 +216,22 @@ function botControl(room: Room, p: Player) {
   // Botning o'zi topga ega
   if (ball.ownerId === p.id) {
     const dg = Math.hypot(g.x - p.x, g.y - p.y);
-    if (dg < BOT_SHOOT_RANGE) {
+    if (dg < cfg.shootRange) {
       if (extra) extra.order = { type: "shoot" }; // kick logikasi bajaradi
       setVel(0, 0);
-    } else {
-      if (extra) extra.order = { type: "stop" };
-      toward(g.x, g.y); // darvoza tomon dribbling
+      return;
     }
+    // Ba'zan oldindagi jamoadoshga pas beradi (daraja bo'yicha)
+    if (cfg.pass > 0 && Math.random() < cfg.pass) {
+      const mate = bestForwardTeammate(s.players, p);
+      if (mate) {
+        if (extra) extra.order = { type: "pass", targetNumber: mate.number };
+        setVel(0, 0);
+        return;
+      }
+    }
+    if (extra) extra.order = { type: "stop" };
+    toward(g.x, g.y); // darvoza tomon dribbling
     return;
   }
 
@@ -202,7 +252,7 @@ function botControl(room: Room, p: Player) {
     // Raqib topni ushlab tursa va yaqin bo'lsa — ehtimol bilan tortib oladi (challenge)
     if (owner && owner.team !== p.team) {
       const d = Math.hypot(owner.x - p.x, owner.y - p.y);
-      if (d < TACKLE_RADIUS && Math.random() < 0.06) {
+      if (d < TACKLE_RADIUS && Math.random() < cfg.tackle) {
         ball.ownerId = p.id;
       }
     }
@@ -266,14 +316,23 @@ export function step(room: Room, dtMs: number) {
     } else if (p.isBot) {
       botControl(room, p);
     } else {
-      // Klaviatura harakati bo'lsa (dx/dy != 0) u ustunlik qiladi; aks holda prompt buyrug'i
+      // Klaviatura/touch harakati bo'lsa (dx/dy != 0) u ustunlik qiladi; aks holda prompt buyrug'i
       const extra = room.getExtra(p.id);
       const inp = extra?.input;
       if (inp && (inp.dx !== 0 || inp.dy !== 0)) {
         const u = unit(inp.dx, inp.dy);
-        p.vx = u.x * PLAYER_SPEED;
-        p.vy = u.y * PLAYER_SPEED;
+        let speed = PLAYER_SPEED;
+        const stam = p.stamina ?? STAMINA_MAX;
+        if (extra?.sprint && stam > SPRINT_MIN) {
+          speed *= SPRINT_MULT;
+          p.stamina = Math.max(0, stam - STAMINA_DRAIN);
+        } else {
+          p.stamina = Math.min(STAMINA_MAX, stam + STAMINA_REGEN);
+        }
+        p.vx = u.x * speed;
+        p.vy = u.y * speed;
       } else {
+        p.stamina = Math.min(STAMINA_MAX, (p.stamina ?? STAMINA_MAX) + STAMINA_REGEN);
         applyOrder(room, p);
       }
     }
@@ -409,13 +468,52 @@ export function step(room: Room, dtMs: number) {
     }
   }
 
+  // 5b) Muzlash himoyasi: top egasi juda uzoq harakatsiz tursa — top bo'shaydi
+  if (ball.ownerId !== null) {
+    const owner = room.getPlayer(ball.ownerId);
+    const spd = owner ? Math.hypot(owner.vx, owner.vy) : 99;
+    if (spd < 0.5) room.ownerStillTicks++;
+    else room.ownerStillTicks = 0;
+    if (room.ownerStillTicks > HOLD_RELEASE_TICKS) {
+      const ang = Math.random() * Math.PI * 2;
+      ball.vx = Math.cos(ang) * 4.5;
+      ball.vy = Math.sin(ang) * 4.5;
+      room.lastKicker = ball.ownerId; // egasi darhol qayta olmasin
+      room.ballCooldown = BALL_COOLDOWN_TICKS;
+      ball.ownerId = null;
+      room.ownerStillTicks = 0;
+    }
+  } else {
+    room.ownerStillTicks = 0;
+  }
+
   // 6) hasBall bayroqlari
   for (const p of s.players) p.hasBall = ball.ownerId === p.id;
 }
 
 function onGoal(room: Room, scorer: Team) {
   room.state.score[scorer]++;
+  // Gol muallifi: oxirgi urgan o'yinchi (agar u gol urgan jamoada bo'lsa)
+  let text = `⚽ Gol! ${TEAM_NAMES[scorer]}`;
+  const kicker = room.lastKicker ? room.getPlayer(room.lastKicker) : null;
+  if (kicker && kicker.team === scorer && !kicker.isGK) {
+    kicker.goals = (kicker.goals ?? 0) + 1;
+    const who = kicker.isBot ? "AI bot" : kicker.name;
+    text = `⚽ ${who} gol urdi! (${TEAM_NAMES[scorer]})`;
+  }
+  room.pushEvent("goal", text, scorer);
   room.resetPositions();
+}
+
+// Pas: topga ega bo'lsa eng yaxshi oldindagi jamoadoshga uzatadi (bo'lmasa zarba)
+export function passAction(room: Room, playerId: string) {
+  const s = room.state;
+  if (s.status !== "playing") return;
+  const p = room.getPlayer(playerId);
+  if (!p || s.ball.ownerId !== p.id) return;
+  const mate = bestForwardTeammate(s.players, p);
+  if (mate) room.setOrder(playerId, { type: "pass", targetNumber: mate.number });
+  else room.setOrder(playerId, { type: "shoot" });
 }
 
 // SPACE tugmasi: kontekstga qarab zarba / tortib olish / topni olish

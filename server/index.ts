@@ -14,7 +14,7 @@ import type {
 } from "../shared/types";
 import { TICK_MS, DEFAULT_DURATION_SEC } from "../shared/constants";
 import { Room } from "./room";
-import { step, spaceAction } from "./engine";
+import { step, spaceAction, passAction } from "./engine";
 import { parsePrompt } from "./gemini";
 
 // Render/hosting PORT ni beradi; lokalda SERVER_PORT yoki 3001.
@@ -107,6 +107,14 @@ io.on("connection", (socket) => {
     if (!room) return;
     if (room.state.status !== "lobby") return;
     room.setBotsPerTeam(perTeam);
+    emitLobby(room);
+  });
+
+  // --- Ustoz: bot qiyinlik darajasi ---
+  socket.on("host:setBotLevel", ({ code, level }) => {
+    const room = rooms.get(code);
+    if (!room) return;
+    room.botLevel = Math.max(1, Math.min(3, Math.round(level) || 2));
     emitLobby(room);
   });
 
@@ -217,13 +225,13 @@ io.on("connection", (socket) => {
     }
   });
 
-  // --- O'quvchi: klaviatura harakati ---
-  socket.on("player:input", ({ code, dx, dy }) => {
+  // --- O'quvchi: klaviatura/touch harakati (+ sprint) ---
+  socket.on("player:input", ({ code, dx, dy, sprint }) => {
     const room = rooms.get(code);
     if (!room) return;
     const playerId = room.playerBySocket.get(socket.id);
     if (!playerId) return;
-    room.setInput(playerId, dx, dy);
+    room.setInput(playerId, dx, dy, !!sprint);
   });
 
   // --- O'quvchi: SPACE (zarba / tortib olish / olish) ---
@@ -233,6 +241,15 @@ io.on("connection", (socket) => {
     const playerId = room.playerBySocket.get(socket.id);
     if (!playerId) return;
     spaceAction(room, playerId);
+  });
+
+  // --- O'quvchi: PAS (oldindagi jamoadoshga) ---
+  socket.on("player:pass", ({ code }) => {
+    const room = rooms.get(code);
+    if (!room) return;
+    const playerId = room.playerBySocket.get(socket.id);
+    if (!playerId) return;
+    passAction(room, playerId);
   });
 
   socket.on("disconnect", () => {
@@ -309,6 +326,13 @@ setInterval(() => {
 
   for (const room of rooms.values()) {
     if (room.state.status === "playing") step(room, dt);
+    // Match hodisalari (gol/boshlanish/tugash) — darhol yuboramiz
+    if (room.pendingEvents.length > 0) {
+      for (const ev of room.pendingEvents) {
+        io.to(channel(room.code)).emit("match:event", ev);
+      }
+      room.pendingEvents = [];
+    }
     // Bo'sh bo'lmasa holatni yuboramiz (lobby'da ham maydonni ko'rsatish uchun)
     if (broadcast && (room.state.players.length > 0 || room.hostSocketId)) {
       io.to(channel(room.code)).emit("state", room.state);

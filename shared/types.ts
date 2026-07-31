@@ -19,6 +19,8 @@ export interface Player {
   hasBall: boolean;
   isGK?: boolean; // darvozabon (avtomatik bot)
   isBot?: boolean; // AI boshqaradigan maydon o'yinchisi
+  goals?: number; // urgan gollari (statistika)
+  stamina?: number; // 0..100 (sprint quvvati)
 }
 
 export interface Ball {
@@ -81,6 +83,13 @@ export interface ServerToClientEvents {
     message: string;
   }) => void;
   "team:feed": (entry: FeedEntry) => void;
+  // Match hodisasi (gol, boshlanish, tugash) — hammaga ko'rinadi
+  "match:event": (event: {
+    kind: "goal" | "start" | "end";
+    text: string;
+    team?: Team;
+    ts: number;
+  }) => void;
   error: (data: { message: string }) => void;
 }
 
@@ -96,6 +105,8 @@ export interface ClientToServerEvents {
   "host:stop": (data: { code: string }) => void;
   // Har jamoaga nechta AI bot bo'lsin (0..5). Faqat lobby'da o'zgartiriladi.
   "host:setBots": (data: { code: string; perTeam: number }) => void;
+  // Bot qiyinlik darajasi: 1=oson, 2=o'rta, 3=qiyin
+  "host:setBotLevel": (data: { code: string; level: number }) => void;
   "player:join": (
     data: { code: string; name: string },
     cb: (
@@ -114,8 +125,15 @@ export interface ClientToServerEvents {
     ) => void
   ) => void;
   "player:prompt": (data: { code: string; text: string }) => void;
-  // Klaviatura boshqaruvi: harakat vektori (dx,dy ∈ -1..1)
-  "player:input": (data: { code: string; dx: number; dy: number }) => void;
+  // Klaviatura/touch boshqaruvi: harakat vektori (dx,dy ∈ -1..1) + sprint (Shift)
+  "player:input": (data: {
+    code: string;
+    dx: number;
+    dy: number;
+    sprint?: boolean;
+  }) => void;
   // SPACE tugmasi: topga ega bo'lsa zarba, raqibda bo'lsa tortib olish, bo'sh bo'lsa olish
   "player:space": (data: { code: string }) => void;
+  // Pas: topga ega bo'lsa eng yaxshi oldindagi jamoadoshga uzatadi
+  "player:pass": (data: { code: string }) => void;
 }

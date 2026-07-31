@@ -35,6 +35,16 @@ export const BALL_FRICTION = 0.97; // har tick tezlik shu koeffitsientga ko'payt
 // Har jamoada nechta o'rin (raqamlar 1..TEAM_SIZE)
 export const TEAM_SIZE = 6;
 
+// Sprint (Shift) — tezlik va stamina
+export const SPRINT_MULT = 1.7;
+export const STAMINA_MAX = 100;
+export const STAMINA_DRAIN = 0.9; // sprint paytida har tick
+export const STAMINA_REGEN = 0.5; // sprint qilmaganda har tick tiklanadi
+export const SPRINT_MIN = 8; // shu qiymatdan past bo'lsa sprint ishlamaydi
+
+// Top egasi shu tick ichida harakatsiz tursa — top bo'shab qoladi (muzlashning oldini oladi)
+export const HOLD_RELEASE_TICKS = 54; // ~1.8s (30 FPS)
+
 // Standart o'yin davomiyligi (soniya)
 export const DEFAULT_DURATION_SEC = 300;
 
