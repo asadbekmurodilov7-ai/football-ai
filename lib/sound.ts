@@ -64,3 +64,15 @@ export function playWhistle() {
   tone(c, 2100, 0.2, 0.16, "square", 0.08);
   tone(c, 2100, 0.4, 0.32, "square", 0.09);
 }
+
+// Sanoq "bip"i — har soniyada (3, 2, 1) qisqa past ton, "go" bo'lsa balandroq.
+export function playCountdownTick(go = false) {
+  const c = getCtx();
+  if (!c) return;
+  if (c.state === "suspended") c.resume().catch(() => {});
+  if (go) {
+    tone(c, 880, 0, 0.35, "triangle", 0.16); // BOSHLADIK! — baland, uzunroq
+  } else {
+    tone(c, 440, 0, 0.14, "square", 0.13); // 3 / 2 / 1 — qisqa "bip"
+  }
+}

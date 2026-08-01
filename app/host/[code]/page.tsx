@@ -3,7 +3,7 @@
 import { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { getSocket } from "@/lib/socket";
-import { unlockAudio, playGoal, playWhistle } from "@/lib/sound";
+import { unlockAudio, playGoal, playWhistle, playCountdownTick } from "@/lib/sound";
 import Field from "@/components/Field";
 import Scoreboard from "@/components/Scoreboard";
 import Lobby from "@/components/Lobby";
@@ -40,6 +40,7 @@ export default function HostPage({
   const [botLevel, setBotLevel] = useState(2);
   const prevScore = useRef(0);
   const prevStatus = useRef<string>("lobby");
+  const prevCountNum = useRef(0); // sanoq "bip"i uchun
   // Egalik foizi — klient tomonida hasBall'dan taxminiy hisoblanadi (server o'zgarmaydi)
   const possessionTicks = useRef({ A: 0, B: 0 });
   const [possession, setPossession] = useState({ A: 50, B: 50 });
@@ -69,6 +70,14 @@ export default function HostPage({
         playWhistle();
       }
       prevStatus.current = s.status;
+
+      // Sanoq "bip"i: raqam o'zgarganda (3→2→1) qisqa ton, tugaganda "go" toni
+      const countNum = s.countdownMs > 0 ? Math.ceil(s.countdownMs / 1000) : 0;
+      if (countNum !== prevCountNum.current) {
+        if (countNum > 0) playCountdownTick(false);
+        else if (prevCountNum.current > 0) playCountdownTick(true);
+        prevCountNum.current = countNum;
+      }
 
       // Egalik foizi — top kimda bo'lsa shu jamoaning hisoblagichi oshadi
       if (s.status === "playing" && s.ball.ownerId) {

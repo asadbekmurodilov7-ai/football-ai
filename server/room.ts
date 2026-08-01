@@ -11,6 +11,7 @@ import {
   DEFAULT_DURATION_SEC,
   STAMINA_MAX,
   TEAM_NAMES,
+  KICKOFF_COUNTDOWN_MS,
 } from "../shared/constants";
 
 // Match hodisasi (gol/boshlanish/tugash) — index tick loop uni yuboradi
@@ -72,6 +73,7 @@ export class Room {
       ball: { x: FIELD_W / 2, y: FIELD_H / 2, vx: 0, vy: 0, ownerId: null },
       score: { A: 0, B: 0 },
       timeLeftMs: DEFAULT_DURATION_SEC * 1000,
+      countdownMs: 0,
       field: { w: FIELD_W, h: FIELD_H },
       winner: null,
     };
@@ -314,6 +316,7 @@ export class Room {
     this.kickoffTeam = Math.random() < 0.5 ? "A" : "B"; // o'yin boshida tasodifiy jamoa boshlaydi
     this.resetPositions();
     this.state.status = "playing";
+    this.state.countdownMs = KICKOFF_COUNTDOWN_MS; // 3-2-1 sanog'i bilan boshlanadi
     this.pushEvent("start", "🏁 O'yin boshlandi!");
   }
 
@@ -323,6 +326,7 @@ export class Room {
 
   finish() {
     this.state.status = "finished";
+    this.state.countdownMs = 0;
     const { A, B } = this.state.score;
     this.state.winner = A === B ? null : A > B ? "A" : "B";
     const text = this.state.winner

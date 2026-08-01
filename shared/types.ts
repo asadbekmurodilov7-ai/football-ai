@@ -38,6 +38,9 @@ export interface GameState {
   ball: Ball;
   score: { A: number; B: number };
   timeLeftMs: number;
+  // Kickoff sanog'i (ms). > 0 bo'lsa o'yin "muzlagan" — top/o'yinchi qotib turadi,
+  // taймер to'xtaydi, ekranda 3-2-1 chiqadi. 0 bo'lsa o'yin normal ketadi.
+  countdownMs: number;
   field: { w: number; h: number };
   winner: Team | null; // status === 'finished' bo'lganda
 }

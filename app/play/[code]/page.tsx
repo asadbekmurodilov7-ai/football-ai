@@ -3,14 +3,15 @@
 import { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { getSocket } from "@/lib/socket";
-import { unlockAudio, playGoal, playWhistle } from "@/lib/sound";
+import { unlockAudio, playGoal, playWhistle, playCountdownTick } from "@/lib/sound";
 import Field from "@/components/Field";
 import Scoreboard from "@/components/Scoreboard";
 import PromptBox from "@/components/PromptBox";
 import TeamFeed from "@/components/TeamFeed";
 import TouchControls from "@/components/TouchControls";
+import { useIsMobile, useIsPortrait } from "@/lib/useViewport";
 import type { GameState, Team, FeedEntry } from "@shared/types";
-import { TEAM_COLORS, TEAM_NAMES, STAMINA_MAX } from "@shared/constants";
+import { TEAM_COLORS, TEAM_NAMES, STAMINA_MAX, FIELD_W, FIELD_H } from "@shared/constants";
 
 interface MatchEvent {
   kind: "goal" | "start" | "end";
@@ -43,9 +44,14 @@ export default function PlayPage({
   // Ovoz effektlari uchun oldingi holatni kuzatamiz
   const prevScore = useRef(0);
   const prevStatus = useRef<string>("lobby");
+  // Sanoq "bip"i uchun oxirgi ko'rsatilgan raqamni kuzatamiz (3→2→1→go)
+  const prevCountNum = useRef(0);
   // Egalik foizi — klient tomonida hasBall'dan taxminiy hisoblanadi (server o'zgarmaydi)
   const possessionTicks = useRef({ A: 0, B: 0 });
   const [possession, setPossession] = useState({ A: 50, B: 50 });
+  // Telefon / ekran yo'nalishi — immersiv o'yin rejimi uchun
+  const isMobile = useIsMobile();
+  const isPortrait = useIsPortrait();
 
   useEffect(() => {
     const saved = sessionStorage.getItem("fb_name");
@@ -100,6 +106,14 @@ export default function PlayPage({
         playWhistle();
       }
       prevStatus.current = s.status;
+
+      // Sanoq "bip"i: raqam o'zgarganda (3→2→1) qisqa ton, tugaganda "go" toni
+      const countNum = s.countdownMs > 0 ? Math.ceil(s.countdownMs / 1000) : 0;
+      if (countNum !== prevCountNum.current) {
+        if (countNum > 0) playCountdownTick(false);
+        else if (prevCountNum.current > 0) playCountdownTick(true); // sanoq tugadi
+        prevCountNum.current = countNum;
+      }
 
       // Egalik foizi — top kimda bo'lsa shu jamoaning hisoblagichi oshadi
       if (s.status === "playing" && s.ball.ownerId) {
@@ -263,6 +277,68 @@ export default function PlayPage({
   const meP = state?.players.find((p) => p.id === me.playerId);
   const stamina = meP?.stamina ?? STAMINA_MAX;
   const myGoals = meP?.goals ?? 0;
+  // Immersiv rejim: telefon + o'yin ketmoqda → maydon butun ekranni egallaydi,
+  // boshqaruv maydon ustida suzadi (chapda joystick, o'ngda tugmalar).
+  const immersive = isPlaying && isMobile;
+
+  if (immersive) {
+    return (
+      <main className="play-immersive bg-[#0a1220]">
+        {/* Maydon — ekranga sig'adigan qilib markazda (landshaftda balandlik, portretda kenglik chegara) */}
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div style={{ width: `min(100dvw, calc(100dvh * ${FIELD_W} / ${FIELD_H}))` }}>
+            <Field state={state} highlightPlayerId={me.playerId} />
+          </div>
+        </div>
+
+        {/* Yuqori ixcham panel: mening badge + hisob (maydon ustida suzadi) */}
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 z-40 flex items-start justify-between gap-2 px-2"
+          style={{ paddingTop: "max(0.375rem, env(safe-area-inset-top))" }}
+        >
+          <div
+            className="flex items-center gap-1 rounded-full px-2 py-1 text-xs font-bold shadow-lg"
+            style={{ background: TEAM_COLORS[me.team] }}
+          >
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-black/30 text-[10px]">
+              {me.number}
+            </span>
+            {myGoals > 0 && <span className="pr-1">⚽{myGoals}</span>}
+          </div>
+          <div className="scale-90 origin-top">
+            <Scoreboard state={state} possession={possession} />
+          </div>
+          <div className="w-9" />
+        </div>
+
+        {/* Match hodisasi toast (gol, boshlanish, tugash) */}
+        {event && (
+          <div className="pointer-events-none fixed left-1/2 top-14 z-50 -translate-x-1/2 rounded-full bg-black/85 px-4 py-1.5 text-xs font-bold text-white shadow-2xl ring-1 ring-white/10">
+            {event.text}
+          </div>
+        )}
+
+        {/* Portret bo'lsa — yon burishni taklif qilamiz (o'yinga xalaqit bermaydi) */}
+        {isPortrait && (
+          <div className="pointer-events-none absolute left-1/2 top-1/2 z-40 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-2xl bg-black/70 px-5 py-4 text-center shadow-2xl ring-1 ring-white/10 backdrop-blur">
+            <span className="animate-rotate-hint text-4xl">📱</span>
+            <span className="text-sm font-semibold text-white">Telefonni yon buring</span>
+            <span className="text-xs text-slate-300">Maydon kattaroq bo'ladi 🔄</span>
+          </div>
+        )}
+
+        <PromptBox onSend={sendPrompt} lastResult={lastResult} disabled={!isPlaying} />
+        <TouchControls
+          onInput={(dx, dy, sprint) =>
+            getSocket().emit("player:input", { code, dx, dy, sprint })
+          }
+          onSpace={() => getSocket().emit("player:space", { code })}
+          onPass={() => getSocket().emit("player:pass", { code })}
+          stamina={stamina}
+        />
+      </main>
+    );
+  }
 
   return (
     <main className="mx-auto max-w-4xl p-4 pb-56">
@@ -346,7 +422,7 @@ export default function PlayPage({
         disabled={!isPlaying}
       />
 
-      {isPlaying && (
+      {isPlaying && isMobile && (
         <TouchControls
           onInput={(dx, dy, sprint) =>
             getSocket().emit("player:input", { code, dx, dy, sprint })

@@ -101,7 +101,14 @@ export default function TouchControls({
   const circumference = 2 * Math.PI * R;
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex items-end justify-between p-3 pb-4 sm:hidden">
+    <div
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex items-end justify-between p-3"
+      style={{
+        paddingBottom: "max(1rem, env(safe-area-inset-bottom))",
+        paddingLeft: "max(0.75rem, env(safe-area-inset-left))",
+        paddingRight: "max(0.75rem, env(safe-area-inset-right))",
+      }}
+    >
       {/* Joystick */}
       <div
         ref={padRef}

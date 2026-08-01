@@ -35,6 +35,7 @@ import {
   SPRINT_MIN,
   HOLD_RELEASE_TICKS,
   TEAM_NAMES,
+  KICKOFF_COUNTDOWN_MS,
 } from "../shared/constants";
 
 const GOAL_TOP = (FIELD_H - GOAL_HEIGHT) / 2;
@@ -396,6 +397,14 @@ export function step(room: Room, dtMs: number) {
   const s = room.state;
   if (s.status !== "playing") return;
 
+  // Kickoff sanog'i: 3-2-1 davomida o'yin "muzlaydi" — fizika ham, taймер ham
+  // ishlamaydi. Top boshlovchi o'yinchida qotib turadi (resetPositions bergan).
+  if (s.countdownMs > 0) {
+    s.countdownMs -= dtMs;
+    if (s.countdownMs < 0) s.countdownMs = 0;
+    return;
+  }
+
   // Taймер
   s.timeLeftMs -= dtMs;
   if (s.timeLeftMs <= 0) {
@@ -628,6 +637,7 @@ function onGoal(room: Room, scorer: Team) {
   // Haqiqiy futboldek: gol yegan jamoa keyingi kickoffni boshlaydi
   room.kickoffTeam = scorer === "A" ? "B" : "A";
   room.resetPositions();
+  room.state.countdownMs = KICKOFF_COUNTDOWN_MS; // gol'dan keyin ham 3-2-1 sanoq
 }
 
 // Pas: topga ega bo'lsa eng yaxshi oldindagi jamoadoshga uzatadi (bo'lmasa zarba)

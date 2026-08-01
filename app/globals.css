@@ -9,6 +9,8 @@ html,
 body {
   max-width: 100vw;
   overflow-x: hidden;
+  /* Telefon o'yin: pull-to-refresh va chekka "bounce" scroll'ni o'chiramiz */
+  overscroll-behavior: none;
 }
 
 body {
@@ -16,6 +18,17 @@ body {
   color: #e5e7eb;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Immersiv o'yin rejimi (telefon) — sahifa scroll qilinmaydi, tanlash o'chirilgan */
+.play-immersive {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 * {
@@ -118,4 +131,17 @@ body {
 }
 .animate-ripple {
   animation: ripple 480ms ease-out forwards;
+}
+
+/* Telefonni yon burish taklifi — belgisi tik↔yon tebranadi */
+@keyframes rotate-hint {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  55%, 80% {
+    transform: rotate(-90deg);
+  }
+}
+.animate-rotate-hint {
+  animation: rotate-hint 2.2s ease-in-out infinite;
 }

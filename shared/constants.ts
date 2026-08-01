@@ -66,6 +66,10 @@ export const HOLD_RELEASE_TICKS = 54; // ~1.8s (30 FPS)
 // Standart o'yin davomiyligi (soniya)
 export const DEFAULT_DURATION_SEC = 300;
 
+// Kickoff sanog'i: o'yin boshlanishida va gol'dan keyin shuncha vaqt "muzlash"
+// (3 → 2 → 1). Bu vaqtda o'yinchi/top qotib turadi va taймер to'xtaydi.
+export const KICKOFF_COUNTDOWN_MS = 3000;
+
 // Jamoa ranglari
 export const TEAM_COLORS: Record<"A" | "B", string> = {
   A: "#2563eb", // ko'k
