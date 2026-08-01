@@ -18,6 +18,27 @@ interface RenderEnt {
   face: number; // 1 = o'ngga qaragan, -1 = chapga
 }
 
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  color: string;
+  born: number;
+  life: number; // ms
+  size: number;
+}
+
+interface ImpactRing {
+  x: number;
+  y: number;
+  born: number;
+}
+
+const CONFETTI_LIFE = 1300;
+const IMPACT_LIFE = 260;
+const TRAIL_LEN = 8;
+
 export default function Field({
   state,
   highlightPlayerId,
@@ -30,9 +51,35 @@ export default function Field({
   const ents = useRef<Map<string, RenderEnt>>(new Map());
   const ball = useRef<RenderEnt>({ x: FIELD_W / 2, y: FIELD_H / 2, phase: 0, face: 1 });
   const prevTotal = useRef(0);
+  const prevScore = useRef<{ A: number; B: number }>({ A: 0, B: 0 });
   const flashUntil = useRef(0);
+  const shakeUntil = useRef(0);
+  const particles = useRef<Particle[]>([]);
+  const ballTrail = useRef<{ x: number; y: number }[]>([]);
+  const prevOwnerTeam = useRef<"A" | "B" | null>(null);
+  const impacts = useRef<ImpactRing[]>([]);
 
   stateRef.current = state;
+
+  const spawnConfetti = (team: "A" | "B") => {
+    const color = TEAM_COLORS[team];
+    const gx = team === "A" ? FIELD_W - 14 : 14; // gol urilgan darvoza
+    const now = performance.now();
+    for (let i = 0; i < 50; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 1.5 + Math.random() * 4;
+      particles.current.push({
+        x: gx,
+        y: FIELD_H / 2 + (Math.random() * 2 - 1) * 60,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 1.5,
+        color: Math.random() < 0.6 ? color : "#f8fafc",
+        born: now,
+        life: CONFETTI_LIFE * (0.7 + Math.random() * 0.5),
+        size: 2.5 + Math.random() * 2.5,
+      });
+    }
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -44,12 +91,29 @@ export default function Field({
 
     const draw = () => {
       const s = stateRef.current;
+      const now = performance.now();
+
+      // Ekran silkinishi — gol payti qisqa, so'nuvchi tasodifiy siljish
+      ctx.save();
+      const shakeLeft = shakeUntil.current - now;
+      if (shakeLeft > 0) {
+        const amp = 6 * (shakeLeft / 320);
+        ctx.translate((Math.random() * 2 - 1) * amp, (Math.random() * 2 - 1) * amp);
+      }
+
       drawField(ctx);
 
       if (s) {
         const total = s.score.A + s.score.B;
-        if (total > prevTotal.current) flashUntil.current = performance.now() + 1400;
+        if (total > prevTotal.current) {
+          flashUntil.current = now + 1400;
+          shakeUntil.current = now + 320;
+          // Kim urganini avvalgi hisob bilan solishtirib topamiz
+          const scorer: "A" | "B" = s.score.A > (prevScore.current.A ?? 0) ? "A" : "B";
+          spawnConfetti(scorer);
+        }
         prevTotal.current = total;
+        prevScore.current = { A: s.score.A, B: s.score.B };
 
         // Pozitsiyalarni silliq yangilash + animatsiya
         const alive = new Set<string>();
@@ -82,9 +146,12 @@ export default function Field({
           if (!alive.has(id)) ents.current.delete(id);
 
         // Top
+        let ballSpeed = 0;
         {
           const b = ball.current;
           const dist = Math.hypot(s.ball.x - b.x, s.ball.y - b.y);
+          const prevX = b.x;
+          const prevY = b.y;
           if (dist > 160) {
             b.x = s.ball.x;
             b.y = s.ball.y;
@@ -92,9 +159,32 @@ export default function Field({
             b.x = lerp(b.x, s.ball.x, 0.35);
             b.y = lerp(b.y, s.ball.y, 0.35);
           }
+          ballSpeed = Math.hypot(b.x - prevX, b.y - prevY);
+
+          // Top izi — tez harakatlanganda oxirgi pozitsiyalarni saqlaymiz
+          if (ballSpeed > 1.2) {
+            ballTrail.current.push({ x: b.x, y: b.y });
+            if (ballTrail.current.length > TRAIL_LEN) ballTrail.current.shift();
+          } else {
+            ballTrail.current.length = 0;
+          }
+
+          // Egalik jamoasi o'zgardi (tackle) yoki top tez uchdi (kick) — urish effekti
+          const owner = s.ball.ownerId
+            ? s.players.find((pp) => pp.id === s.ball.ownerId)
+            : null;
+          const ownerTeam = owner ? owner.team : null;
+          if (ownerTeam !== prevOwnerTeam.current) {
+            if (ownerTeam) {
+              impacts.current.push({ x: s.ball.x, y: s.ball.y, born: now });
+            }
+            prevOwnerTeam.current = ownerTeam;
+          }
         }
 
-        // Chizish — y bo'yicha tartiblab (pastdagilar oldinda)
+        // Chizish tartibi: maydon effektlari → top izi → o'yinchilar → top → urish/gol effektlari
+        drawBallTrail(ctx, ballTrail.current);
+
         const order = [...s.players].sort(
           (a, b) => ents.current.get(a.id)!.y - ents.current.get(b.id)!.y
         );
@@ -103,9 +193,16 @@ export default function Field({
 
         drawBall(ctx, ball.current);
 
-        if (performance.now() < flashUntil.current) drawGoalFlash(ctx);
+        impacts.current = impacts.current.filter((im) => now - im.born < IMPACT_LIFE);
+        for (const im of impacts.current) drawImpactRing(ctx, im, now);
+
+        particles.current = particles.current.filter((pt) => now - pt.born < pt.life);
+        drawParticles(ctx, particles.current, now);
+
+        if (now < flashUntil.current) drawGoalFlash(ctx);
       }
 
+      ctx.restore();
       raf = requestAnimationFrame(draw);
     };
 
@@ -146,6 +243,54 @@ function roundRect(
   ctx.closePath();
 }
 
+// ---------- Top izi ----------
+function drawBallTrail(ctx: CanvasRenderingContext2D, trail: { x: number; y: number }[]) {
+  if (trail.length < 2) return;
+  for (let i = 0; i < trail.length; i++) {
+    const t = trail[i];
+    const alpha = ((i + 1) / trail.length) * 0.35;
+    const r = BALL_RADIUS * (0.35 + 0.5 * ((i + 1) / trail.length));
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
+    ctx.fill();
+  }
+}
+
+// ---------- Urish (tackle/kick) halqasi ----------
+function drawImpactRing(
+  ctx: CanvasRenderingContext2D,
+  im: ImpactRing,
+  now: number
+) {
+  const t = (now - im.born) / IMPACT_LIFE; // 0..1
+  const r = 6 + t * 22;
+  ctx.beginPath();
+  ctx.arc(im.x, im.y, r, 0, Math.PI * 2);
+  ctx.lineWidth = 2.5 * (1 - t);
+  ctx.strokeStyle = `rgba(255,255,255,${(0.7 * (1 - t)).toFixed(3)})`;
+  ctx.stroke();
+}
+
+// ---------- Konfetti (gol zarrachalari) ----------
+function drawParticles(ctx: CanvasRenderingContext2D, list: Particle[], now: number) {
+  for (const pt of list) {
+    const t = (now - pt.born) / pt.life; // 0..1
+    pt.x += pt.vx;
+    pt.y += pt.vy;
+    pt.vy += 0.12; // gravitatsiya
+    pt.vx *= 0.98;
+    const alpha = 1 - t;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha);
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate((pt.x + pt.y) * 0.05);
+    ctx.fillStyle = pt.color;
+    ctx.fillRect(-pt.size / 2, -pt.size / 2, pt.size, pt.size);
+    ctx.restore();
+  }
+}
+
 // ---------- Maydon ----------
 function drawField(ctx: CanvasRenderingContext2D) {
   const g = ctx.createLinearGradient(0, 0, 0, FIELD_H);
@@ -159,6 +304,13 @@ function drawField(ctx: CanvasRenderingContext2D) {
   for (let i = 0; i < stripes; i++) {
     ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.045)" : "rgba(0,0,0,0.03)";
     ctx.fillRect(i * sw, 0, sw, FIELD_H);
+  }
+  // O't o'rish nusxasi — ko'ndalang xira chiziqlar (mow pattern), chorsimon hissi beradi
+  const mowRows = 9;
+  const mh = FIELD_H / mowRows;
+  for (let i = 0; i < mowRows; i++) {
+    ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)";
+    ctx.fillRect(0, i * mh, FIELD_W, mh);
   }
 
   ctx.strokeStyle = "rgba(255,255,255,0.85)";
@@ -225,6 +377,20 @@ function drawField(ctx: CanvasRenderingContext2D) {
       ctx.stroke();
     }
   }
+
+  // Vinyetka — chetlarni xiyol qorong'ilashtirib, floodlight/chuqurlik hissi beradi
+  const vg = ctx.createRadialGradient(
+    FIELD_W / 2,
+    FIELD_H / 2,
+    FIELD_H * 0.35,
+    FIELD_W / 2,
+    FIELD_H / 2,
+    FIELD_H * 0.85
+  );
+  vg.addColorStop(0, "rgba(0,0,0,0)");
+  vg.addColorStop(1, "rgba(0,0,0,0.32)");
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, FIELD_W, FIELD_H);
 }
 
 function dot(ctx: CanvasRenderingContext2D, x: number, y: number) {
