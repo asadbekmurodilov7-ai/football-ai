@@ -73,12 +73,21 @@ export default function TouchControls({
     emit(0, 0);
   };
 
-  const toggleSprint = () => {
-    const v = !sprintRef.current;
-    sprintRef.current = v;
-    setSprint(v);
-    // sprint holati o'zgardi — joriy harakat bilan qayta yuboramiz
-    onInput(vec.current.dx, vec.current.dy, v);
+  // Sprint — bosib turganda yuguradi (klaviatura Shift kabi). Qo'yib yuborilsa to'xtaydi.
+  // Pointer capture: barmoq tugma chetidan siljisa ham "qo'yib yuborish" to'g'ri ushlanadi.
+  const startSprint = (e: React.PointerEvent) => {
+    e.preventDefault();
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    if (sprintRef.current) return;
+    sprintRef.current = true;
+    setSprint(true);
+    onInput(vec.current.dx, vec.current.dy, true);
+  };
+  const stopSprint = () => {
+    if (!sprintRef.current) return;
+    sprintRef.current = false;
+    setSprint(false);
+    onInput(vec.current.dx, vec.current.dy, false);
   };
 
   const spawnRipple = (
@@ -143,8 +152,10 @@ export default function TouchControls({
       {/* Tugmalar */}
       <div className="pointer-events-auto flex flex-col items-end gap-2">
         <button
-          onClick={toggleSprint}
-          className={`relative flex h-12 w-12 items-center justify-center rounded-full text-xl shadow-lg ${
+          onPointerDown={startSprint}
+          onPointerUp={stopSprint}
+          onPointerCancel={stopSprint}
+          className={`relative flex h-12 w-12 touch-none select-none items-center justify-center rounded-full text-xl shadow-lg ${
             sprint ? "bg-yellow-400 text-black" : "bg-white/10 text-white"
           }`}
         >

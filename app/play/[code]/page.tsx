@@ -52,6 +52,8 @@ export default function PlayPage({
   // Telefon / ekran yo'nalishi — immersiv o'yin rejimi uchun
   const isMobile = useIsMobile();
   const isPortrait = useIsPortrait();
+  // "Telefonni aylantirsangiz kattaroq" maslahati — faqat BIR MARTA ko'rsatiladi
+  const [showRotateHint, setShowRotateHint] = useState(false);
 
   useEffect(() => {
     const saved = sessionStorage.getItem("fb_name");
@@ -205,6 +207,17 @@ export default function PlayPage({
     };
   }, [me, code]);
 
+  // Immersiv rejim + portret bo'lsa, aylantirish maslahatini BIR MARTA ko'rsatamiz
+  // (majburlamaymiz — o'yinchi o'zi hal qiladi). ~5s dan keyin avtomatik yo'qoladi.
+  useEffect(() => {
+    if (state?.status !== "playing" || !isMobile || !isPortrait) return;
+    if (sessionStorage.getItem("fb_rotate_hint")) return;
+    sessionStorage.setItem("fb_rotate_hint", "1");
+    setShowRotateHint(true);
+    const t = setTimeout(() => setShowRotateHint(false), 5000);
+    return () => clearTimeout(t);
+  }, [state?.status, isMobile, isPortrait]);
+
   const join = (e?: React.FormEvent) => {
     e?.preventDefault();
     const n = name.trim();
@@ -281,6 +294,12 @@ export default function PlayPage({
   // boshqaruv maydon ustida suzadi (chapda joystick, o'ngda tugmalar).
   const immersive = isPlaying && isMobile;
 
+  // Immersiv panel uchun ixcham vaqt satri
+  const timeLeft = state?.timeLeftMs ?? 0;
+  const totalSec = Math.max(0, Math.ceil(timeLeft / 1000));
+  const timeStr = `${Math.floor(totalSec / 60)}:${String(totalSec % 60).padStart(2, "0")}`;
+  const timeLow = timeLeft <= 30000;
+
   if (immersive) {
     return (
       <main className="play-immersive bg-[#0a1220]">
@@ -291,39 +310,49 @@ export default function PlayPage({
           </div>
         </div>
 
-        {/* Yuqori ixcham panel: mening badge + hisob (maydon ustida suzadi) */}
+        {/* Yuqori-chap: mening ixcham badge (kichik, maydonni to'smaydi) */}
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 z-40 flex items-start justify-between gap-2 px-2"
-          style={{ paddingTop: "max(0.375rem, env(safe-area-inset-top))" }}
+          className="pointer-events-none absolute left-2 z-40 flex items-center gap-1 rounded-full px-2 py-1 text-xs font-bold shadow-lg"
+          style={{
+            top: "max(0.375rem, env(safe-area-inset-top))",
+            background: TEAM_COLORS[me.team],
+          }}
         >
-          <div
-            className="flex items-center gap-1 rounded-full px-2 py-1 text-xs font-bold shadow-lg"
-            style={{ background: TEAM_COLORS[me.team] }}
-          >
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-black/30 text-[10px]">
-              {me.number}
-            </span>
-            {myGoals > 0 && <span className="pr-1">⚽{myGoals}</span>}
-          </div>
-          <div className="scale-90 origin-top">
-            <Scoreboard state={state} possession={possession} />
-          </div>
-          <div className="w-9" />
+          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-black/30 text-[10px]">
+            {me.number}
+          </span>
+          {myGoals > 0 && <span className="pr-1">⚽{myGoals}</span>}
+        </div>
+
+        {/* Yuqori-o'ng: ixcham hisob + vaqt (o'ng burchakda, kichik) */}
+        <div
+          className="pointer-events-none absolute right-2 z-40 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-sm font-bold text-white shadow-lg backdrop-blur"
+          style={{ top: "max(0.375rem, env(safe-area-inset-top))" }}
+        >
+          <span className="h-2.5 w-2.5 rounded-full" style={{ background: TEAM_COLORS.A }} />
+          <span className="tabular-nums">{state?.score.A ?? 0}</span>
+          <span className="text-slate-500">:</span>
+          <span className="tabular-nums">{state?.score.B ?? 0}</span>
+          <span className="h-2.5 w-2.5 rounded-full" style={{ background: TEAM_COLORS.B }} />
+          <span className={`ml-1 tabular-nums ${timeLow ? "text-red-400" : "text-slate-300"}`}>
+            {timeStr}
+          </span>
         </div>
 
         {/* Match hodisasi toast (gol, boshlanish, tugash) */}
         {event && (
-          <div className="pointer-events-none fixed left-1/2 top-14 z-50 -translate-x-1/2 rounded-full bg-black/85 px-4 py-1.5 text-xs font-bold text-white shadow-2xl ring-1 ring-white/10">
+          <div className="pointer-events-none fixed left-1/2 top-11 z-50 -translate-x-1/2 rounded-full bg-black/85 px-4 py-1.5 text-xs font-bold text-white shadow-2xl ring-1 ring-white/10">
             {event.text}
           </div>
         )}
 
-        {/* Portret bo'lsa — yon burishni taklif qilamiz (o'yinga xalaqit bermaydi) */}
-        {isPortrait && (
-          <div className="pointer-events-none absolute left-1/2 top-1/2 z-40 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-2xl bg-black/70 px-5 py-4 text-center shadow-2xl ring-1 ring-white/10 backdrop-blur">
-            <span className="animate-rotate-hint text-4xl">📱</span>
-            <span className="text-sm font-semibold text-white">Telefonni yon buring</span>
-            <span className="text-xs text-slate-300">Maydon kattaroq bo'ladi 🔄</span>
+        {/* Aylantirish maslahati — faqat bir marta, ~5s, majburlamaydi */}
+        {showRotateHint && (
+          <div className="pointer-events-none absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/75 px-4 py-2 text-center shadow-2xl ring-1 ring-white/10 backdrop-blur">
+            <span className="animate-rotate-hint text-xl">📱</span>
+            <span className="text-xs font-medium text-white">
+              Telefonni aylantirsangiz ekran kattaroq bo'ladi 🔄
+            </span>
           </div>
         )}
 
