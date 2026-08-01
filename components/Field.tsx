@@ -58,6 +58,9 @@ export default function Field({
   const ballTrail = useRef<{ x: number; y: number }[]>([]);
   const prevOwnerTeam = useRef<"A" | "B" | null>(null);
   const impacts = useRef<ImpactRing[]>([]);
+  // Kickoff sanog'i (3-2-1) — server countdownMs'ini kuzatib "BOSHLADIK!" chaqnashi uchun
+  const prevCountdown = useRef(0);
+  const goUntil = useRef(0);
 
   stateRef.current = state;
 
@@ -200,6 +203,14 @@ export default function Field({
         drawParticles(ctx, particles.current, now);
 
         if (now < flashUntil.current) drawGoalFlash(ctx);
+
+        // Kickoff sanog'i (3-2-1) — hamma effektlar ustidan chiziladi.
+        // countdownMs > 0'dan 0'ga o'tganda "BOSHLADIK!" chaqnashini boshlaymiz.
+        const cd = s.countdownMs ?? 0;
+        if (prevCountdown.current > 0 && cd === 0) goUntil.current = now + 750;
+        prevCountdown.current = cd;
+        if (cd > 0) drawCountdown(ctx, cd);
+        else if (now < goUntil.current) drawGo(ctx, goUntil.current - now);
       }
 
       ctx.restore();
@@ -241,6 +252,69 @@ function roundRect(
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+// ---------- Kickoff sanog'i (3-2-1) ----------
+function drawCountdown(ctx: CanvasRenderingContext2D, cd: number) {
+  const num = Math.ceil(cd / 1000); // 3, 2, 1
+  const sub = cd - (num - 1) * 1000; // shu raqam uchun qolgan ms, (0..1000]
+  const age = 1000 - sub; // raqam paydo bo'lganidan beri o'tgan ms, [0..1000)
+  // Pop-in: 1.7 → 1.0 (~260ms), keyin oxirida biroz so'nadi
+  const inT = Math.min(1, age / 260);
+  const ease = 1 - Math.pow(1 - inT, 3);
+  const scale = 1.7 - 0.7 * ease;
+  let alpha = 1;
+  if (age < 140) alpha = age / 140;
+  else if (sub < 220) alpha = sub / 220;
+
+  const cx = FIELD_W / 2;
+  const cy = FIELD_H / 2;
+
+  ctx.save();
+  // Maydonni biroz qoraytiramiz (raqam yaxshi ko'rinsin)
+  ctx.fillStyle = `rgba(0,0,0,${(0.3 * alpha).toFixed(3)})`;
+  ctx.fillRect(0, 0, FIELD_W, FIELD_H);
+
+  // Kengayuvchi halqa
+  const ringT = Math.min(1, age / 720);
+  ctx.beginPath();
+  ctx.arc(cx, cy, 78 + ringT * 130, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(52,211,153,${(0.55 * (1 - ringT) * alpha).toFixed(3)})`;
+  ctx.lineWidth = 7 * (1 - ringT) + 1;
+  ctx.stroke();
+
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.globalAlpha = alpha;
+  ctx.font = "900 230px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = "rgba(0,0,0,0.55)";
+  ctx.strokeText(String(num), 0, 0);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(String(num), 0, 0);
+  ctx.restore();
+}
+
+// ---------- "BOSHLADIK!" chaqnashi (sanoq tugagach) ----------
+function drawGo(ctx: CanvasRenderingContext2D, remain: number) {
+  const t = remain / 750; // 1 → 0
+  const alpha = Math.min(1, t * 1.5);
+  const scale = 1 + (1 - t) * 0.35;
+  ctx.save();
+  ctx.translate(FIELD_W / 2, FIELD_H / 2);
+  ctx.scale(scale, scale);
+  ctx.globalAlpha = alpha;
+  ctx.font = "900 96px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 9;
+  ctx.strokeStyle = "rgba(0,0,0,0.55)";
+  ctx.strokeText("BOSHLADIK!", 0, 0);
+  ctx.fillStyle = "#34d399";
+  ctx.fillText("BOSHLADIK!", 0, 0);
+  ctx.restore();
 }
 
 // ---------- Top izi ----------
