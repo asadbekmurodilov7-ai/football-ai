@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import type { FeedEntry } from "@shared/types";
 import { TEAM_COLORS, TEAM_NAMES } from "@shared/constants";
 
@@ -18,6 +19,14 @@ export default function TeamFeed({
   title?: string;
   className?: string;
 }) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const newestId = entries[0]?.id;
+
+  // Yangi xabar kelganda ro'yxatning tepasiga (eng yangisi shu yerda) qaytadi
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [newestId]);
+
   return (
     <div
       className={`rounded-2xl border border-white/10 bg-[#0f1830]/95 p-3 ${className}`}
@@ -32,14 +41,17 @@ export default function TeamFeed({
           Hali buyruq yo'q. Jamoadoshlaringiz yozganda shu yerda ko'rinadi.
         </p>
       ) : (
-        <ul className="flex max-h-52 flex-col gap-1.5 overflow-y-auto pr-1">
+        <ul
+          ref={listRef}
+          className="flex max-h-52 flex-col gap-1.5 overflow-y-auto pr-1"
+        >
           {entries.map((e) => {
             const mine = e.playerId === myPlayerId;
             const color = TEAM_COLORS[e.team];
             return (
               <li
                 key={e.id}
-                className={`rounded-lg px-2.5 py-1.5 text-sm ${
+                className={`animate-feed-in rounded-lg px-2.5 py-1.5 text-sm ${
                   mine ? "bg-emerald-500/15 ring-1 ring-emerald-400/40" : "bg-white/5"
                 }`}
               >

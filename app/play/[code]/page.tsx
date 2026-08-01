@@ -43,6 +43,9 @@ export default function PlayPage({
   // Ovoz effektlari uchun oldingi holatni kuzatamiz
   const prevScore = useRef(0);
   const prevStatus = useRef<string>("lobby");
+  // Egalik foizi — klient tomonida hasBall'dan taxminiy hisoblanadi (server o'zgarmaydi)
+  const possessionTicks = useRef({ A: 0, B: 0 });
+  const [possession, setPossession] = useState({ A: 50, B: 50 });
 
   useEffect(() => {
     const saved = sessionStorage.getItem("fb_name");
@@ -92,10 +95,20 @@ export default function PlayPage({
       // Hushtak — o'yin boshlanganda/tugaganda
       if (prevStatus.current !== "playing" && s.status === "playing") {
         playWhistle();
+        possessionTicks.current = { A: 0, B: 0 }; // yangi o'yin — statistika noldan
       } else if (prevStatus.current === "playing" && s.status === "finished") {
         playWhistle();
       }
       prevStatus.current = s.status;
+
+      // Egalik foizi — top kimda bo'lsa shu jamoaning hisoblagichi oshadi
+      if (s.status === "playing" && s.ball.ownerId) {
+        const owner = s.players.find((p) => p.id === s.ball.ownerId);
+        if (owner) possessionTicks.current[owner.team]++;
+        const { A, B } = possessionTicks.current;
+        const sum = A + B;
+        if (sum > 0) setPossession({ A: (A / sum) * 100, B: (B / sum) * 100 });
+      }
     };
     const onResult = (d: { ok: boolean; message: string }) =>
       setLastResult(d.message);
@@ -273,7 +286,7 @@ export default function PlayPage({
           </span>
           {myGoals > 0 && <span className="rounded bg-black/30 px-1.5">⚽ {myGoals}</span>}
         </div>
-        <Scoreboard state={state} />
+        <Scoreboard state={state} possession={possession} />
       </div>
 
       {/* Stamina (sprint quvvati) */}
@@ -292,7 +305,9 @@ export default function PlayPage({
         </div>
       )}
 
-      <Field state={state} highlightPlayerId={me.playerId} />
+      <div className="stadium-frame">
+        <Field state={state} highlightPlayerId={me.playerId} />
+      </div>
 
       {isPlaying && (
         <div className="mt-2 hidden flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-lg bg-black/20 px-3 py-1.5 text-center text-xs text-slate-400 sm:flex">
@@ -338,6 +353,7 @@ export default function PlayPage({
           }
           onSpace={() => getSocket().emit("player:space", { code })}
           onPass={() => getSocket().emit("player:pass", { code })}
+          stamina={stamina}
         />
       )}
     </main>

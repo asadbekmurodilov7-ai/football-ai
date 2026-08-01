@@ -21,3 +21,101 @@ body {
 * {
   box-sizing: border-box;
 }
+
+/* ---------- Stadion foni (Field o'rab turuvchi konteyner) ---------- */
+.stadium-frame {
+  position: relative;
+  padding: 20px 10px 10px;
+  border-radius: 20px;
+  background:
+    radial-gradient(140px 90px at 10% 0%, rgba(255, 255, 255, 0.12), transparent 70%),
+    radial-gradient(140px 90px at 90% 0%, rgba(255, 255, 255, 0.12), transparent 70%),
+    linear-gradient(180deg, #0a1120 0%, #060a14 100%);
+  overflow: hidden;
+}
+.stadium-frame::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 16px;
+  background-image: repeating-radial-gradient(
+    circle at 6px 6px,
+    rgba(255, 255, 255, 0.22) 0 1.6px,
+    transparent 1.7px 12px
+  );
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* ---------- Vizual animatsiyalar ---------- */
+
+@keyframes score-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.32);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.animate-score-pop {
+  animation: score-pop 380ms ease-out;
+}
+
+@keyframes score-flash {
+  0% {
+    background-color: var(--flash-color, rgba(52, 211, 153, 0.35));
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+.animate-score-flash {
+  animation: score-flash 900ms ease-out;
+}
+
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-row-in {
+  animation: row-in 260ms ease-out;
+}
+
+@keyframes feed-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.animate-feed-in {
+  animation: feed-in 220ms ease-out;
+}
+
+@keyframes ripple {
+  from {
+    opacity: 0.55;
+    transform: scale(0.3);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+.animate-ripple {
+  animation: ripple 480ms ease-out forwards;
+}

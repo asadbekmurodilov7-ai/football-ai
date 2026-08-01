@@ -12,7 +12,14 @@ export default function Lobby({ players }: { players: Player[] }) {
           .filter((p) => p.team === t && !p.isGK)
           .sort((a, b) => a.number - b.number);
         return (
-          <div key={t} className="rounded-xl bg-[#111a2e] p-4">
+          <div
+            key={t}
+            className="overflow-hidden rounded-xl bg-[#111a2e] p-4"
+            style={{
+              borderTop: `2px solid ${TEAM_COLORS[t]}`,
+              background: `linear-gradient(180deg, ${TEAM_COLORS[t]}14, transparent 40%), #111a2e`,
+            }}
+          >
             <div className="mb-3 flex items-center gap-2">
               <span
                 className="inline-block h-3 w-3 rounded-full"
@@ -30,7 +37,7 @@ export default function Lobby({ players }: { players: Player[] }) {
               {list.map((p) => (
                 <li
                   key={p.id}
-                  className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
+                  className={`flex animate-row-in items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
                     p.isBot ? "bg-black/10 text-slate-400" : "bg-black/20"
                   }`}
                 >

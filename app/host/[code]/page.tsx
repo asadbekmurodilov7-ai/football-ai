@@ -40,6 +40,9 @@ export default function HostPage({
   const [botLevel, setBotLevel] = useState(2);
   const prevScore = useRef(0);
   const prevStatus = useRef<string>("lobby");
+  // Egalik foizi — klient tomonida hasBall'dan taxminiy hisoblanadi (server o'zgarmaydi)
+  const possessionTicks = useRef({ A: 0, B: 0 });
+  const [possession, setPossession] = useState({ A: 50, B: 50 });
 
   useEffect(() => {
     const socket = getSocket();
@@ -61,10 +64,20 @@ export default function HostPage({
       prevScore.current = total;
       if (prevStatus.current !== "playing" && s.status === "playing") {
         playWhistle();
+        possessionTicks.current = { A: 0, B: 0 }; // yangi o'yin — statistika noldan
       } else if (prevStatus.current === "playing" && s.status === "finished") {
         playWhistle();
       }
       prevStatus.current = s.status;
+
+      // Egalik foizi — top kimda bo'lsa shu jamoaning hisoblagichi oshadi
+      if (s.status === "playing" && s.ball.ownerId) {
+        const owner = s.players.find((p) => p.id === s.ball.ownerId);
+        if (owner) possessionTicks.current[owner.team]++;
+        const { A, B } = possessionTicks.current;
+        const sum = A + B;
+        if (sum > 0) setPossession({ A: (A / sum) * 100, B: (B / sum) * 100 });
+      }
     };
     const onLobby = (d: { players: Player[]; status: string }) => {
       setPlayers(d.players);
@@ -139,12 +152,14 @@ export default function HostPage({
       </div>
 
       <div className="mb-4 flex justify-center">
-        <Scoreboard state={state} big />
+        <Scoreboard state={state} big possession={possession} />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div>
-          <Field state={state} />
+          <div className="stadium-frame">
+            <Field state={state} />
+          </div>
           {winner !== undefined && status === "finished" && (
             <div className="mt-4 rounded-xl bg-emerald-500/15 p-4 text-center text-lg font-semibold text-emerald-300">
               {winner
